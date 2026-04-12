@@ -106,15 +106,15 @@ export interface EarningsCapability {
 }
 
 export interface EarningsCalendarCapability {
-  fetchEarningsCalendar(from?: string, to?: string): Promise<EarningsEvent[]>
+  fetchEarningsCalendar(from?: string, to?: string, symbol?: string): Promise<EarningsEvent[]>
 }
 
 export interface DividendsCapability {
-  fetchDividends(symbol: string): Promise<DividendRecord[]>
+  fetchDividends(symbol: string, from?: string, to?: string): Promise<DividendRecord[]>
 }
 
 export interface SplitsCapability {
-  fetchSplits(symbol: string): Promise<SplitRecord[]>
+  fetchSplits(symbol: string, from?: string, to?: string): Promise<SplitRecord[]>
 }
 ```
 
@@ -215,28 +215,21 @@ GET /v1/provider/:source/price-target/:symbol
 GET /v1/provider/:source/eps-estimates/:symbol
 GET /v1/provider/:source/earnings/:symbol
 GET /v1/provider/:source/earnings-calendar?from=&to=&symbol=
-GET /v1/provider/:source/dividends/:symbol
-GET /v1/provider/:source/splits/:symbol
+GET /v1/provider/:source/dividends/:symbol?from=&to=
+GET /v1/provider/:source/splits/:symbol?from=&to=
 ```
 
 `earnings-calendar` 的 `symbol` 参数可选 — 不传则返回日期范围内所有公司。
 
-### 新增聚合路由（3 条）
+### 聚合
 
-```
-GET /v1/aggregate/analyst-ratings/:symbol    → aggregateAnalystRatings()
-GET /v1/aggregate/price-target/:symbol       → aggregatePriceTarget()
-GET /v1/aggregate/earnings-calendar?from=&to= → aggregateEarningsCalendar()
-```
+Batch 2 **不新增聚合端点**。理由：
 
-### 不聚合的类别
+- 分析师评级/目标价/EPS 预估：底层数据源重叠（同一批分析师被多个 provider 收录），且各 provider 数据格式不同（FMP 返回个别评级需计数，Finnhub/TwelveData 返回共识计数），聚合会造成重复计数或格式不一致
+- 盈利历史/日历：同一事实数据，各 provider 一致
+- 分红/拆股：同一事实数据
 
-| 类别 | 原因 |
-|---|---|
-| eps-estimates | 底层数据源重叠（同一批分析师），合并无意义 |
-| earnings | 历史 EPS 数据各 provider 一致 |
-| dividends | 同一事实数据 |
-| splits | 同一事实数据 |
+用户通过 `/v1/provider/:source/...` 指定单一数据源查询。
 
 ---
 
@@ -245,9 +238,8 @@ GET /v1/aggregate/earnings-calendar?from=&to= → aggregateEarningsCalendar()
 - 新增方法实现：26 个（Finnhub 7 + FMP 7 + TwelveData 7 + AV 5）
 - 新增能力接口：7 个 + 7 个类型守卫
 - 新增数据类型：7 个
-- 新增路由：7 条 provider + 3 条聚合
-- 新增聚合函数：3 个
-- 测试：~26 个 provider 测试 + ~7 路由测试 + ~3 聚合测试
+- 新增路由：7 条 provider（无聚合，见第 6 节）
+- 测试：~26 个 provider 测试 + ~7 路由测试
 - healthz：无需改动（Batch 1 已改为动态反射）
 
 ---
