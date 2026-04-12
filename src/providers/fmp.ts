@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
 
 const FmpQuoteSchema = z.array(z.object({
   symbol: z.string(),
@@ -32,6 +32,40 @@ const FmpInsiderSchema = z.array(z.object({
   transactionType: z.string().default(''), securitiesTransacted: z.number(),
   price: z.number().default(0),
 }))
+
+const FmpGradeSchema = z.array(z.object({
+  date: z.string(), gradingCompany: z.string(),
+  newGrade: z.string(), previousGrade: z.string().default(''),
+}))
+const FmpPriceTargetSchema = z.array(z.object({
+  targetHigh: z.number(), targetLow: z.number(),
+  targetMedian: z.number(), targetConsensus: z.number(),
+}))
+const FmpEpsEstimateSchema = z.array(z.object({
+  date: z.string(), estimatedEpsAvg: z.number().nullable(),
+  estimatedEpsHigh: z.number().nullable(), estimatedEpsLow: z.number().nullable(),
+  numberAnalystsEstimatedEps: z.number(),
+}))
+const FmpEarningsSurpriseSchema = z.array(z.object({
+  date: z.string(), actualEarningResult: z.number().nullable(),
+  estimatedEarning: z.number().nullable(),
+}))
+const FmpEarningsCalendarSchema = z.array(z.object({
+  symbol: z.string(), date: z.string(),
+  eps: z.number().nullable().default(null),
+  revenue: z.number().nullable().default(null),
+}))
+const FmpDividendHistSchema = z.object({
+  historical: z.array(z.object({
+    date: z.string(), dividend: z.number(),
+    paymentDate: z.string().default(''), declarationDate: z.string().default(''),
+  })).default([]),
+})
+const FmpSplitHistSchema = z.object({
+  historical: z.array(z.object({
+    date: z.string(), numerator: z.number(), denominator: z.number(),
+  })).default([]),
+})
 
 export function createFmpProvider(
   apiKey: string,
@@ -196,6 +230,143 @@ export function createFmpProvider(
           transactionType: item.transactionType,
           shares: item.securitiesTransacted,
           value: item.securitiesTransacted * item.price,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchAnalystRatings: (symbol: string): Promise<AnalystRating[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/grade/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const grades = FmpGradeSchema.parse(raw)
+        const monthMap = new Map<string, { buy: number; hold: number; sell: number; strongBuy: number; strongSell: number }>()
+        for (const g of grades) {
+          const period = g.date.slice(0, 7)
+          if (!monthMap.has(period)) monthMap.set(period, { buy: 0, hold: 0, sell: 0, strongBuy: 0, strongSell: 0 })
+          const counts = monthMap.get(period)!
+          const grade = g.newGrade
+          if (/Strong Buy/i.test(grade)) counts.strongBuy++
+          else if (/Strong Sell/i.test(grade)) counts.strongSell++
+          else if (/Buy|Outperform/i.test(grade)) counts.buy++
+          else if (/Sell|Underperform|Underweight/i.test(grade)) counts.sell++
+          else if (/Hold|Neutral|Equal/i.test(grade)) counts.hold++
+          else counts.hold++
+        }
+        return Array.from(monthMap.entries()).map(([period, counts]) => ({
+          period,
+          ...counts,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchPriceTarget: (symbol: string): Promise<PriceTarget> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/price-target-consensus/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpPriceTargetSchema.parse(raw)
+        const item = items[0]
+        if (!item) throw new Error(`FMP returned no price target data for symbol: ${symbol}`)
+        return {
+          symbol,
+          targetHigh: item.targetHigh,
+          targetLow: item.targetLow,
+          targetMean: item.targetConsensus,
+          targetMedian: item.targetMedian,
+          source: 'fmp',
+        }
+      }),
+
+    fetchEpsEstimates: (symbol: string): Promise<EpsEstimate[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/analyst-estimates/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpEpsEstimateSchema.parse(raw)
+        return items.map(item => ({
+          period: item.date,
+          epsAvg: item.estimatedEpsAvg ?? 0,
+          epsHigh: item.estimatedEpsHigh ?? 0,
+          epsLow: item.estimatedEpsLow ?? 0,
+          numberAnalysts: item.numberAnalystsEstimatedEps,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchEarnings: (symbol: string): Promise<EarningsResult[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/earnings-surprises/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpEarningsSurpriseSchema.parse(raw)
+        return items.map(item => {
+          const actual = item.actualEarningResult
+          const estimated = item.estimatedEarning
+          const surprise = actual != null && estimated != null ? actual - estimated : null
+          const surprisePercent = surprise != null && estimated != null && estimated !== 0
+            ? (surprise / Math.abs(estimated)) * 100
+            : null
+          return {
+            date: item.date,
+            epsActual: actual,
+            epsEstimate: estimated,
+            surprise,
+            surprisePercent,
+            source: 'fmp',
+          }
+        })
+      }),
+
+    fetchEarningsCalendar: (from?: string, to?: string, _symbol?: string): Promise<EarningsEvent[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = { apikey: apiKey }
+        if (from) params.from = from
+        if (to) params.to = to
+        const raw = await ky
+          .get(`${baseUrl}/earning_calendar`, { searchParams: params })
+          .json()
+        const items = FmpEarningsCalendarSchema.parse(raw)
+        return items.map(item => ({
+          symbol: item.symbol,
+          date: item.date,
+          epsEstimate: item.eps,
+          revenueEstimate: item.revenue,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchDividends: (symbol: string, from?: string, to?: string): Promise<DividendRecord[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/historical-price-full/stock_dividend/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const parsed = FmpDividendHistSchema.parse(raw)
+        let records = parsed.historical
+        if (from) records = records.filter(r => r.date >= from)
+        if (to) records = records.filter(r => r.date <= to)
+        return records.map(r => ({
+          exDate: r.date,
+          amount: r.dividend,
+          paymentDate: r.paymentDate || undefined,
+          declarationDate: r.declarationDate || undefined,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchSplits: (symbol: string, from?: string, to?: string): Promise<SplitRecord[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/historical-price-full/stock_split/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const parsed = FmpSplitHistSchema.parse(raw)
+        let records = parsed.historical
+        if (from) records = records.filter(r => r.date >= from)
+        if (to) records = records.filter(r => r.date <= to)
+        return records.map(r => ({
+          date: r.date,
+          fromFactor: r.denominator,
+          toFactor: r.numerator,
           source: 'fmp',
         }))
       }),
