@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency } from './base.js'
+import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
 
 const GlobalQuoteSchema = z.object({
   'Global Quote': z.object({
@@ -48,6 +48,50 @@ const NewsFeedItemSchema = z.object({
 
 const NewsSentimentResponseSchema = z.object({
   feed: z.array(NewsFeedItemSchema).default([]),
+})
+
+const AVEarningsEstimatesSchema = z.object({
+  quarterlyEstimates: z.array(z.object({
+    fiscalDateEnding: z.string(),
+    numberOfAnalysts: z.string(),
+    estimatedEPS: z.string().optional(),
+    estimatedEPSHigh: z.string().optional(),
+    estimatedEPSLow: z.string().optional(),
+  })).default([]),
+})
+
+const AVEarningsSchema = z.object({
+  quarterlyEarnings: z.array(z.object({
+    fiscalDateEnding: z.string(),
+    reportedEPS: z.string().optional(),
+    estimatedEPS: z.string().optional(),
+    surprise: z.string().optional(),
+    surprisePercentage: z.string().optional(),
+  })).default([]),
+})
+
+const AVEarningsCalendarSchema = z.object({
+  data: z.array(z.object({
+    symbol: z.string(),
+    reportDate: z.string(),
+    estimate: z.string().nullable().default(null),
+  })).default([]),
+})
+
+const AVDividendsSchema = z.object({
+  data: z.array(z.object({
+    ex_dividend_date: z.string(),
+    amount: z.string(),
+    payment_date: z.string().default(''),
+    declaration_date: z.string().default(''),
+  })).default([]),
+})
+
+const AVSplitsSchema = z.object({
+  data: z.array(z.object({
+    effective_date: z.string(),
+    split_factor: z.string(),
+  })).default([]),
 })
 
 export function createAlphaVantageProvider(
@@ -255,6 +299,116 @@ export function createAlphaVantageProvider(
           summary: item.summary,
           source: 'alphavantage',
         }))
+      }),
+
+    fetchEpsEstimates: (symbol: string): Promise<EpsEstimate[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'EARNINGS_ESTIMATES', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = AVEarningsEstimatesSchema.parse(raw)
+        return data.quarterlyEstimates.map(e => ({
+          period: e.fiscalDateEnding,
+          epsAvg: parseFloat(e.estimatedEPS ?? '') || 0,
+          epsHigh: parseFloat(e.estimatedEPSHigh ?? '') || 0,
+          epsLow: parseFloat(e.estimatedEPSLow ?? '') || 0,
+          numberAnalysts: parseFloat(e.numberOfAnalysts) || 0,
+          source: 'alphavantage',
+        }))
+      }),
+
+    fetchEarnings: (symbol: string): Promise<EarningsResult[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'EARNINGS', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = AVEarningsSchema.parse(raw)
+        return data.quarterlyEarnings.map(e => ({
+          date: e.fiscalDateEnding,
+          epsActual: e.reportedEPS != null ? parseFloat(e.reportedEPS) || null : null,
+          epsEstimate: e.estimatedEPS != null ? parseFloat(e.estimatedEPS) || null : null,
+          surprise: e.surprise != null ? parseFloat(e.surprise) || null : null,
+          surprisePercent: e.surprisePercentage != null ? parseFloat(e.surprisePercentage) || null : null,
+          source: 'alphavantage',
+        }))
+      }),
+
+    fetchEarningsCalendar: (from?: string, to?: string, symbol?: string): Promise<EarningsEvent[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = {
+          function: 'EARNINGS_CALENDAR',
+          horizon: '3month',
+          datatype: 'json',
+          apikey: apiKey,
+        }
+        if (symbol) params.symbol = symbol
+        const raw = await ky.get(`${baseUrl}/query`, { searchParams: params }).json()
+        const data = AVEarningsCalendarSchema.parse(raw)
+        return data.data
+          .filter(e => {
+            if (from && e.reportDate < from) return false
+            if (to && e.reportDate > to) return false
+            return true
+          })
+          .map(e => ({
+            symbol: e.symbol,
+            date: e.reportDate,
+            epsEstimate: e.estimate != null ? parseFloat(e.estimate) || null : null,
+            revenueEstimate: null,
+            source: 'alphavantage',
+          }))
+      }),
+
+    fetchDividends: (symbol: string, from?: string, to?: string): Promise<DividendRecord[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'DIVIDENDS', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = AVDividendsSchema.parse(raw)
+        return data.data
+          .filter(d => {
+            if (from && d.ex_dividend_date < from) return false
+            if (to && d.ex_dividend_date > to) return false
+            return true
+          })
+          .map(d => ({
+            exDate: d.ex_dividend_date,
+            amount: parseFloat(d.amount),
+            paymentDate: d.payment_date || undefined,
+            declarationDate: d.declaration_date || undefined,
+            source: 'alphavantage',
+          }))
+      }),
+
+    fetchSplits: (symbol: string, from?: string, to?: string): Promise<SplitRecord[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'SPLITS', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = AVSplitsSchema.parse(raw)
+        return data.data
+          .filter(s => {
+            if (from && s.effective_date < from) return false
+            if (to && s.effective_date > to) return false
+            return true
+          })
+          .map(s => {
+            const [toStr, fromStr] = s.split_factor.split(':')
+            return {
+              date: s.effective_date,
+              toFactor: parseFloat(toStr),
+              fromFactor: parseFloat(fromStr),
+              source: 'alphavantage',
+            }
+          })
       }),
   }
 }
