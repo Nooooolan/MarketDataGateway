@@ -4,7 +4,7 @@ vi.mock('ky')
 import ky from 'ky'
 
 import { createFinnhubProvider } from '../../src/providers/finnhub.js'
-import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from '../../src/providers/base.js'
+import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding } from '../../src/providers/base.js'
 
 describe('FinnhubProvider', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -386,6 +386,129 @@ describe('FinnhubProvider', () => {
     expect(result[0].date).toBe('2025-08-01')
     expect(result[0].fromFactor).toBe(1)
     expect(result[0].toFactor).toBe(4)
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchForexQuote extracts rate for target currency from /forex/rates', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({ quote: { USD: 1.085, GBP: 0.86 } }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: ForexQuote = await provider.fetchForexQuote!('EUR/USD')
+
+    expect(result.pair).toBe('EUR/USD')
+    expect(result.rate).toBe(1.085)
+    expect(result.source).toBe('finnhub')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/forex/rates'),
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ base: 'EUR' }),
+      }),
+    )
+  })
+
+  it('fetchForexOHLCV calls /forex/candle with OANDA symbol and returns mapped bars', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        s: 'ok',
+        c: [1.085],
+        h: [1.09],
+        l: [1.075],
+        o: [1.08],
+        v: [0],
+        t: [1712836800],
+      }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: OHLCVBar[] = await provider.fetchForexOHLCV!('EUR/USD', '2024-04-11', '2024-04-12')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].close).toBe(1.085)
+    expect(result[0].open).toBe(1.08)
+    expect(result[0].source).toBe('finnhub')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/forex/candle'),
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'OANDA:EUR_USD' }),
+      }),
+    )
+  })
+
+  it('fetchCryptoOHLCV calls /crypto/candle with BINANCE symbol and returns mapped bars', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        s: 'ok',
+        c: [62000],
+        h: [63000],
+        l: [61000],
+        o: [61500],
+        v: [1200],
+        t: [1712836800],
+      }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: OHLCVBar[] = await provider.fetchCryptoOHLCV!('BTC/USD', '2024-04-11', '2024-04-12')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].close).toBe(62000)
+    expect(result[0].source).toBe('finnhub')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/crypto/candle'),
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'BINANCE:BTC-USD' }),
+      }),
+    )
+  })
+
+  it('fetchETFProfile maps /etf/profile response to ETFProfile', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({ symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', expenseRatio: 0.0945 }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: ETFProfile = await provider.fetchETFProfile!('SPY')
+
+    expect(result.symbol).toBe('SPY')
+    expect(result.name).toBe('SPDR S&P 500 ETF Trust')
+    expect(result.source).toBe('finnhub')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/etf/profile'),
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'SPY' }),
+      }),
+    )
+  })
+
+  it('fetchETFHoldings maps percent→weight and share→shares from /etf/holdings', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        holdings: [
+          { symbol: 'AAPL', name: 'Apple Inc', percent: 7.2, share: 170000000 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: ETFHolding[] = await provider.fetchETFHoldings!('SPY')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].symbol).toBe('AAPL')
+    expect(result[0].name).toBe('Apple Inc')
+    expect(result[0].weight).toBe(7.2)
+    expect(result[0].shares).toBe(170000000)
     expect(result[0].source).toBe('finnhub')
   })
 })

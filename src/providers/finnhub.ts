@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding } from './base.js'
 
 const FinnhubQuoteSchema = z.object({
   c: z.number(),
@@ -84,6 +84,19 @@ const FinnhubSplitSchema = z.array(z.object({
   date: z.string(), fromFactor: z.number(), toFactor: z.number(),
 }))
 
+const FinnhubForexRatesSchema = z.object({
+  quote: z.record(z.string(), z.number()),
+})
+
+const FinnhubETFProfileSchema = z.record(z.string(), z.any())
+
+const FinnhubETFHoldingsSchema = z.object({
+  holdings: z.array(z.object({
+    symbol: z.string(), name: z.string().default(''),
+    percent: z.number(), share: z.number().default(0),
+  })).default([]),
+})
+
 export function createFinnhubProvider(
   apiKey: string,
   baseUrl: string,
@@ -93,6 +106,8 @@ export function createFinnhubProvider(
     minTime: options?.rateLimitMinTime ?? 1000, // 60 req/min
     maxConcurrent: 1,
   })
+
+  const splitPair = (pair: string) => { const [from, to] = pair.split('/'); return { from: from!, to: to! } }
 
   return {
     name: 'finnhub',
@@ -362,6 +377,99 @@ export function createFinnhubProvider(
           date: s.date,
           fromFactor: s.fromFactor,
           toFactor: s.toFactor,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchForexQuote: (pair: string): Promise<ForexQuote> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const raw = await ky
+          .get(`${baseUrl}/forex/rates`, { searchParams: { base: from, token: apiKey } })
+          .json()
+        const data = FinnhubForexRatesSchema.parse(raw)
+        return {
+          pair,
+          rate: data.quote[to] ?? 0,
+          timestamp: new Date().toISOString(),
+          source: 'finnhub',
+        }
+      }),
+
+    fetchForexOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const unixStart = Math.floor(new Date(startDate).getTime() / 1000)
+        const unixEnd = Math.floor(new Date(endDate).getTime() / 1000) + 86400
+        const raw = await ky
+          .get(`${baseUrl}/forex/candle`, {
+            searchParams: { symbol: `OANDA:${from}_${to}`, resolution: 'D', from: unixStart, to: unixEnd, token: apiKey },
+          })
+          .json()
+        const data = FinnhubCandleSchema.parse(raw)
+        if (data.s !== 'ok') return []
+        return data.t.map((t, i) => ({
+          date: new Date(t * 1000).toISOString().slice(0, 10),
+          open: data.o[i],
+          high: data.h[i],
+          low: data.l[i],
+          close: data.c[i],
+          volume: data.v[i],
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchCryptoOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const unixStart = Math.floor(new Date(startDate).getTime() / 1000)
+        const unixEnd = Math.floor(new Date(endDate).getTime() / 1000) + 86400
+        const raw = await ky
+          .get(`${baseUrl}/crypto/candle`, {
+            searchParams: { symbol: `BINANCE:${from}-${to}`, resolution: 'D', from: unixStart, to: unixEnd, token: apiKey },
+          })
+          .json()
+        const data = FinnhubCandleSchema.parse(raw)
+        if (data.s !== 'ok') return []
+        return data.t.map((t, i) => ({
+          date: new Date(t * 1000).toISOString().slice(0, 10),
+          open: data.o[i],
+          high: data.h[i],
+          low: data.l[i],
+          close: data.c[i],
+          volume: data.v[i],
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchETFProfile: (symbol: string): Promise<ETFProfile> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf/profile`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubETFProfileSchema.parse(raw)
+        return {
+          symbol: (data.symbol as string | undefined) ?? symbol,
+          name: (data.name as string | undefined) ?? '',
+          expenseRatio: data.expenseRatio as number | undefined,
+          aum: data.aum as number | undefined,
+          holdingsCount: data.holdingsCount as number | undefined,
+          ...data,
+          source: 'finnhub',
+        }
+      }),
+
+    fetchETFHoldings: (symbol: string): Promise<ETFHolding[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf/holdings`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubETFHoldingsSchema.parse(raw)
+        return data.holdings.map(h => ({
+          symbol: h.symbol,
+          name: h.name,
+          weight: h.percent,
+          shares: h.share,
           source: 'finnhub',
         }))
       }),
