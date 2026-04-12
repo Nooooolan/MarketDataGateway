@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
+import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile } from './base.js'
 
 const GlobalQuoteSchema = z.object({
   'Global Quote': z.object({
@@ -94,6 +94,33 @@ const AVSplitsSchema = z.object({
   })).default([]),
 })
 
+const AVExchangeRateSchema = z.object({
+  'Realtime Currency Exchange Rate': z.object({
+    '1. From_Currency Code': z.string(),
+    '3. To_Currency Code': z.string(),
+    '5. Exchange Rate': z.string(),
+    '8. Bid Price': z.string().optional(),
+    '9. Ask Price': z.string().optional(),
+    '6. Last Refreshed': z.string(),
+  }),
+})
+
+const AVFxDailySchema = z.object({
+  'Time Series FX (Daily)': z.record(z.string(), z.object({
+    '1. open': z.string(), '2. high': z.string(), '3. low': z.string(), '4. close': z.string(),
+  })).default({}),
+})
+
+const AVCryptoDailySchema = z.object({
+  'Time Series (Digital Currency Daily)': z.record(z.string(), z.record(z.string(), z.string())).default({}),
+})
+
+const AVCommoditySchema = z.object({
+  data: z.array(z.object({ date: z.string(), value: z.string() })).default([]),
+})
+
+const AVETFProfileSchema = z.record(z.string(), z.any())
+
 export function createAlphaVantageProvider(
   apiKey: string,
   baseUrl: string,
@@ -103,6 +130,8 @@ export function createAlphaVantageProvider(
     minTime: options?.rateLimitMinTime ?? 12000, // 5 req/min
     maxConcurrent: 1,
   })
+
+  const splitPair = (pair: string) => { const [from, to] = pair.split('/'); return { from: from!, to: to! } }
 
   return {
     name: 'alphavantage',
@@ -409,6 +438,159 @@ export function createAlphaVantageProvider(
               source: 'alphavantage',
             }
           })
+      }),
+
+    fetchForexQuote: (pair: string): Promise<ForexQuote> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'CURRENCY_EXCHANGE_RATE', from_currency: from, to_currency: to, apikey: apiKey },
+          })
+          .json()
+        const data = AVExchangeRateSchema.parse(raw)
+        const r = data['Realtime Currency Exchange Rate']
+        return {
+          pair,
+          rate: parseFloat(r['5. Exchange Rate']),
+          bid: r['8. Bid Price'] != null ? parseFloat(r['8. Bid Price']!) : undefined,
+          ask: r['9. Ask Price'] != null ? parseFloat(r['9. Ask Price']!) : undefined,
+          timestamp: r['6. Last Refreshed'],
+          source: 'alphavantage',
+        }
+      }),
+
+    fetchForexOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'FX_DAILY', from_symbol: from, to_symbol: to, outputsize: 'full', apikey: apiKey },
+          })
+          .json()
+        const data = AVFxDailySchema.parse(raw)
+        return Object.entries(data['Time Series FX (Daily)'])
+          .filter(([date]) => date >= startDate && date <= endDate)
+          .map(([date, bar]) => ({
+            date,
+            open: parseFloat(bar['1. open']),
+            high: parseFloat(bar['2. high']),
+            low: parseFloat(bar['3. low']),
+            close: parseFloat(bar['4. close']),
+            volume: 0,
+            source: 'alphavantage',
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchCryptoQuote: (pair: string): Promise<CryptoQuote> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'CURRENCY_EXCHANGE_RATE', from_currency: from, to_currency: to, apikey: apiKey },
+          })
+          .json()
+        const data = AVExchangeRateSchema.parse(raw)
+        const r = data['Realtime Currency Exchange Rate']
+        return {
+          pair,
+          price: parseFloat(r['5. Exchange Rate']),
+          timestamp: r['6. Last Refreshed'],
+          source: 'alphavantage',
+        }
+      }),
+
+    fetchCryptoOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'DIGITAL_CURRENCY_DAILY', symbol: from, market: to, apikey: apiKey },
+          })
+          .json()
+        const data = AVCryptoDailySchema.parse(raw)
+        return Object.entries(data['Time Series (Digital Currency Daily)'])
+          .filter(([date]) => date >= startDate && date <= endDate)
+          .map(([date, bar]) => {
+            const getVal = (aKey: string, fallback: string) => {
+              const v = bar[aKey] ?? bar[fallback]
+              return parseFloat(v ?? '0') || 0
+            }
+            return {
+              date,
+              open: getVal('1a. open (USD)', '1. open'),
+              high: getVal('2a. high (USD)', '2. high'),
+              low: getVal('3a. low (USD)', '3. low'),
+              close: getVal('4a. close (USD)', '4. close'),
+              volume: getVal('5. volume', '5. volume'),
+              source: 'alphavantage',
+            }
+          })
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchCommodityQuote: (symbol: string): Promise<CommodityQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: symbol, apikey: apiKey },
+          })
+          .json()
+        const data = AVCommoditySchema.parse(raw)
+        const latest = data.data[0]!
+        return {
+          symbol,
+          price: parseFloat(latest.value),
+          timestamp: latest.date,
+          source: 'alphavantage',
+        }
+      }),
+
+    fetchCommodityOHLCV: (symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: symbol, interval: 'daily', apikey: apiKey },
+          })
+          .json()
+        const data = AVCommoditySchema.parse(raw)
+        return data.data
+          .filter(d => d.date >= startDate && d.date <= endDate)
+          .map(d => {
+            const price = parseFloat(d.value)
+            return {
+              date: d.date,
+              open: price,
+              high: price,
+              low: price,
+              close: price,
+              volume: 0,
+              source: 'alphavantage',
+            }
+          })
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchETFProfile: (symbol: string): Promise<ETFProfile> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'ETF_PROFILE', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = AVETFProfileSchema.parse(raw)
+        return {
+          symbol: data['symbol'] as string ?? symbol,
+          name: data['name'] as string ?? '',
+          expenseRatio: data['expense_ratio'] != null ? parseFloat(data['expense_ratio'] as string) : undefined,
+          aum: data['net_assets'] != null ? parseFloat(data['net_assets'] as string) : undefined,
+          holdingsCount: data['holdings_count'] != null ? parseInt(data['holdings_count'] as string, 10) : undefined,
+          source: 'alphavantage',
+          ...Object.fromEntries(
+            Object.entries(data).filter(([k]) => !['symbol', 'name', 'expense_ratio', 'net_assets', 'holdings_count'].includes(k))
+          ),
+        }
       }),
   }
 }

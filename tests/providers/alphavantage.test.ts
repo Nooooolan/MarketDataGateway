@@ -361,3 +361,180 @@ describe('AlphaVantageProvider.fetchSplits', () => {
     expect(result[0].source).toBe('alphavantage')
   })
 })
+
+describe('AlphaVantageProvider.fetchForexQuote', () => {
+  it('maps CURRENCY_EXCHANGE_RATE response to ForexQuote', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        'Realtime Currency Exchange Rate': {
+          '1. From_Currency Code': 'EUR',
+          '3. To_Currency Code': 'USD',
+          '5. Exchange Rate': '1.0850',
+          '8. Bid Price': '1.0849',
+          '9. Ask Price': '1.0851',
+          '6. Last Refreshed': '2026-04-12 20:00:00',
+        },
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchForexQuote!('EUR/USD')
+
+    expect(result.pair).toBe('EUR/USD')
+    expect(result.rate).toBeCloseTo(1.085, 3)
+    expect(result.bid).toBeCloseTo(1.0849, 4)
+    expect(result.ask).toBeCloseTo(1.0851, 4)
+    expect(result.timestamp).toBe('2026-04-12 20:00:00')
+    expect(result.source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchForexOHLCV', () => {
+  it('returns FX OHLCV bars with volume=0, filtered and sorted', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        'Time Series FX (Daily)': {
+          '2026-04-11': {
+            '1. open': '1.0800',
+            '2. high': '1.0900',
+            '3. low': '1.0750',
+            '4. close': '1.0850',
+          },
+        },
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchForexOHLCV!('EUR/USD', '2026-04-01', '2026-04-12')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-04-11')
+    expect(result[0].open).toBeCloseTo(1.08, 4)
+    expect(result[0].high).toBeCloseTo(1.09, 4)
+    expect(result[0].low).toBeCloseTo(1.075, 4)
+    expect(result[0].close).toBeCloseTo(1.085, 4)
+    expect(result[0].volume).toBe(0)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchCryptoQuote', () => {
+  it('maps CURRENCY_EXCHANGE_RATE response to CryptoQuote with price from rate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        'Realtime Currency Exchange Rate': {
+          '1. From_Currency Code': 'BTC',
+          '3. To_Currency Code': 'USD',
+          '5. Exchange Rate': '69500.00',
+          '8. Bid Price': '69495.00',
+          '9. Ask Price': '69505.00',
+          '6. Last Refreshed': '2026-04-12 20:00:00',
+        },
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchCryptoQuote!('BTC/USD')
+
+    expect(result.pair).toBe('BTC/USD')
+    expect(result.price).toBeCloseTo(69500, 0)
+    expect(result.timestamp).toBe('2026-04-12 20:00:00')
+    expect(result.source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchCryptoOHLCV', () => {
+  it('returns crypto OHLCV bars filtered and sorted ascending', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        'Time Series (Digital Currency Daily)': {
+          '2026-04-11': {
+            '1. open': '69000',
+            '2. high': '70000',
+            '3. low': '68000',
+            '4. close': '69500',
+            '5. volume': '1000',
+          },
+        },
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchCryptoOHLCV!('BTC/USD', '2026-04-01', '2026-04-12')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-04-11')
+    expect(result[0].open).toBeCloseTo(69000, 0)
+    expect(result[0].high).toBeCloseTo(70000, 0)
+    expect(result[0].low).toBeCloseTo(68000, 0)
+    expect(result[0].close).toBeCloseTo(69500, 0)
+    expect(result[0].volume).toBeCloseTo(1000, 0)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchCommodityQuote', () => {
+  it('takes the latest data point as the commodity price', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [{ date: '2026-04-11', value: '82.50' }],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchCommodityQuote!('WTI')
+
+    expect(result.symbol).toBe('WTI')
+    expect(result.price).toBeCloseTo(82.5, 2)
+    expect(result.timestamp).toBe('2026-04-11')
+    expect(result.source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchCommodityOHLCV', () => {
+  it('returns commodity bars sorted ascending with close=value', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [
+          { date: '2026-04-11', value: '82.50' },
+          { date: '2026-04-10', value: '81.00' },
+        ],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchCommodityOHLCV!('WTI', '2026-04-10', '2026-04-11')
+
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-10')
+    expect(result[0].close).toBeCloseTo(81.0, 2)
+    expect(result[0].open).toBeCloseTo(81.0, 2)
+    expect(result[0].high).toBeCloseTo(81.0, 2)
+    expect(result[0].low).toBeCloseTo(81.0, 2)
+    expect(result[1].date).toBe('2026-04-11')
+    expect(result[1].close).toBeCloseTo(82.5, 2)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchETFProfile', () => {
+  it('maps ETF_PROFILE response to ETFProfile', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        symbol: 'SPY',
+        name: 'SPDR S&P 500 ETF',
+        net_assets: '500000000000',
+        expense_ratio: '0.0945',
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchETFProfile!('SPY')
+
+    expect(result.symbol).toBe('SPY')
+    expect(result.name).toBe('SPDR S&P 500 ETF')
+    expect(result.aum).toBeCloseTo(500000000000, 0)
+    expect(result.expenseRatio).toBeCloseTo(0.0945, 4)
+    expect(result.source).toBe('alphavantage')
+  })
+})
