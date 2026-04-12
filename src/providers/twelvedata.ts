@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
 
 const TwelveDataQuoteSchema = z.object({
   symbol: z.string(),
@@ -37,6 +37,52 @@ const TwelveDataInsiderSchema = z.object({
     full_name: z.string(), transaction_date: z.string(),
     transaction_type: z.string().default(''), shares: z.number().default(0),
     value: z.number().default(0),
+  })).default([]),
+})
+
+const TwelveDataRecommendationsSchema = z.object({
+  recommendations: z.array(z.object({
+    period: z.string(), buy: z.number(), hold: z.number(), sell: z.number(),
+    strongBuy: z.number().default(0), strongSell: z.number().default(0),
+  })).default([]),
+})
+
+const TwelveDataPriceTargetSchema = z.object({
+  high: z.number(), low: z.number(), median: z.number(), average: z.number(),
+})
+
+const TwelveDataEarningEstimateSchema = z.object({
+  earning_estimate: z.array(z.object({
+    date: z.string(), epsAvg: z.number().nullable().default(null),
+    epsHigh: z.number().nullable().default(null), epsLow: z.number().nullable().default(null),
+    numberAnalysts: z.number().default(0),
+  })).default([]),
+})
+
+const TwelveDataEarningsResultSchema = z.object({
+  earnings: z.array(z.object({
+    date: z.string(), eps_actual: z.number().nullable().default(null),
+    eps_estimate: z.number().nullable().default(null),
+  })).default([]),
+})
+
+const TwelveDataEarningsCalendarSchema = z.object({
+  earnings: z.array(z.object({
+    symbol: z.string(), date: z.string(),
+    eps_estimate: z.number().nullable().default(null),
+    revenue_estimate: z.number().nullable().default(null),
+  })).default([]),
+})
+
+const TwelveDataDividendsSchema = z.object({
+  dividends: z.array(z.object({
+    payment_date: z.string(), amount: z.number(),
+  })).default([]),
+})
+
+const TwelveDataSplitsSchema = z.object({
+  splits: z.array(z.object({
+    date: z.string(), ratio: z.string(),
   })).default([]),
 })
 
@@ -216,6 +262,126 @@ export function createTwelveDataProvider(
           value: t.value,
           source: 'twelvedata',
         }))
+      }),
+
+    fetchAnalystRatings: (symbol: string): Promise<AnalystRating[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/recommendations`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataRecommendationsSchema.parse(raw)
+        return data.recommendations.map(r => ({
+          period: r.period,
+          buy: r.buy,
+          hold: r.hold,
+          sell: r.sell,
+          strongBuy: r.strongBuy,
+          strongSell: r.strongSell,
+          source: 'twelvedata',
+        }))
+      }),
+
+    fetchPriceTarget: (symbol: string): Promise<PriceTarget> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/price_target`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataPriceTargetSchema.parse(raw)
+        return {
+          symbol,
+          targetHigh: data.high,
+          targetLow: data.low,
+          targetMedian: data.median,
+          targetMean: data.average,
+          source: 'twelvedata',
+        }
+      }),
+
+    fetchEpsEstimates: (symbol: string): Promise<EpsEstimate[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/earning_estimate`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataEarningEstimateSchema.parse(raw)
+        return data.earning_estimate.map(e => ({
+          period: e.date,
+          epsAvg: e.epsAvg ?? 0,
+          epsHigh: e.epsHigh ?? 0,
+          epsLow: e.epsLow ?? 0,
+          numberAnalysts: e.numberAnalysts,
+          source: 'twelvedata',
+        }))
+      }),
+
+    fetchEarnings: (symbol: string): Promise<EarningsResult[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/earnings`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataEarningsResultSchema.parse(raw)
+        return data.earnings.map(e => {
+          const surprise =
+            e.eps_actual !== null && e.eps_estimate !== null
+              ? e.eps_actual - e.eps_estimate
+              : null
+          const surprisePercent =
+            surprise !== null && e.eps_estimate !== null && e.eps_estimate !== 0
+              ? (surprise / e.eps_estimate) * 100
+              : null
+          return {
+            date: e.date,
+            epsActual: e.eps_actual,
+            epsEstimate: e.eps_estimate,
+            surprise,
+            surprisePercent,
+            source: 'twelvedata',
+          }
+        })
+      }),
+
+    fetchEarningsCalendar: (_from?: string, _to?: string, symbol?: string): Promise<EarningsEvent[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/earnings_calendar`, { searchParams: { symbol: symbol ?? '', apikey: apiKey } })
+          .json()
+        const data = TwelveDataEarningsCalendarSchema.parse(raw)
+        return data.earnings.map(e => ({
+          symbol: e.symbol,
+          date: e.date,
+          epsEstimate: e.eps_estimate,
+          revenueEstimate: e.revenue_estimate,
+          source: 'twelvedata',
+        }))
+      }),
+
+    fetchDividends: (symbol: string, _from?: string, _to?: string): Promise<DividendRecord[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/dividends`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataDividendsSchema.parse(raw)
+        return data.dividends.map(d => ({
+          exDate: d.payment_date,
+          amount: d.amount,
+          source: 'twelvedata',
+        }))
+      }),
+
+    fetchSplits: (symbol: string, _from?: string, _to?: string): Promise<SplitRecord[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/splits`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataSplitsSchema.parse(raw)
+        return data.splits.map(s => {
+          const parts = s.ratio.split(/[:/]/)
+          return {
+            date: s.date,
+            fromFactor: parseFloat(parts[1] ?? '1'),
+            toFactor: parseFloat(parts[0] ?? '1'),
+            source: 'twelvedata',
+          }
+        })
       }),
   }
 }

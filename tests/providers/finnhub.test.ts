@@ -4,7 +4,7 @@ vi.mock('ky')
 import ky from 'ky'
 
 import { createFinnhubProvider } from '../../src/providers/finnhub.js'
-import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem } from '../../src/providers/base.js'
+import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from '../../src/providers/base.js'
 
 describe('FinnhubProvider', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -236,6 +236,156 @@ describe('FinnhubProvider', () => {
     expect(result[0].shares).toBe(5000)
     expect(result[0].value).toBe(5000 * 182.5)
     expect(result[0].transactionType).toBe('S')
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchAnalystRatings maps recommendation data to AnalystRating[]', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { period: '2026-04-01', buy: 20, hold: 5, sell: 2, strongBuy: 8, strongSell: 1 },
+      ]),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: AnalystRating[] = await provider.fetchAnalystRatings!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-04-01')
+    expect(result[0].buy).toBe(20)
+    expect(result[0].hold).toBe(5)
+    expect(result[0].sell).toBe(2)
+    expect(result[0].strongBuy).toBe(8)
+    expect(result[0].strongSell).toBe(1)
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchPriceTarget maps price target fields and includes symbol', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        targetHigh: 220,
+        targetLow: 150,
+        targetMean: 190,
+        targetMedian: 185,
+      }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: PriceTarget = await provider.fetchPriceTarget!('AAPL')
+
+    expect(result.symbol).toBe('AAPL')
+    expect(result.targetHigh).toBe(220)
+    expect(result.targetLow).toBe(150)
+    expect(result.targetMean).toBe(190)
+    expect(result.targetMedian).toBe(185)
+    expect(result.source).toBe('finnhub')
+  })
+
+  it('fetchEpsEstimates maps EPS data array with null values coerced to 0', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [
+          { period: '2026-06-30', epsAvg: 1.52, epsHigh: 1.65, epsLow: 1.40, numberAnalysts: 30 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: EpsEstimate[] = await provider.fetchEpsEstimates!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-06-30')
+    expect(result[0].epsAvg).toBe(1.52)
+    expect(result[0].epsHigh).toBe(1.65)
+    expect(result[0].epsLow).toBe(1.40)
+    expect(result[0].numberAnalysts).toBe(30)
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchEarnings maps period→date, actual→epsActual, estimate→epsEstimate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { period: '2026-03-31', actual: 1.58, estimate: 1.52, surprise: 0.06, surprisePercent: 3.95 },
+      ]),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: EarningsResult[] = await provider.fetchEarnings!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-03-31')
+    expect(result[0].epsActual).toBe(1.58)
+    expect(result[0].epsEstimate).toBe(1.52)
+    expect(result[0].surprise).toBe(0.06)
+    expect(result[0].surprisePercent).toBe(3.95)
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchEarningsCalendar maps earningsCalendar array to EarningsEvent[]', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        earningsCalendar: [
+          { symbol: 'AAPL', date: '2026-07-25', epsEstimate: 1.55, revenueEstimate: 95000000000 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: EarningsEvent[] = await provider.fetchEarningsCalendar!()
+
+    expect(result).toHaveLength(1)
+    expect(result[0].symbol).toBe('AAPL')
+    expect(result[0].date).toBe('2026-07-25')
+    expect(result[0].epsEstimate).toBe(1.55)
+    expect(result[0].revenueEstimate).toBe(95000000000)
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchDividends maps date→exDate and payDate→paymentDate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2026-02-10', amount: 0.25, payDate: '2026-02-14', declarationDate: '2026-01-28' },
+      ]),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: DividendRecord[] = await provider.fetchDividends!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].exDate).toBe('2026-02-10')
+    expect(result[0].amount).toBe(0.25)
+    expect(result[0].paymentDate).toBe('2026-02-14')
+    expect(result[0].declarationDate).toBe('2026-01-28')
+    expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchSplits maps split fields directly to SplitRecord[]', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2025-08-01', fromFactor: 1, toFactor: 4 },
+      ]),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', {
+      rateLimitMinTime: 0,
+    })
+    const result: SplitRecord[] = await provider.fetchSplits!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2025-08-01')
+    expect(result[0].fromFactor).toBe(1)
+    expect(result[0].toFactor).toBe(4)
     expect(result[0].source).toBe('finnhub')
   })
 })

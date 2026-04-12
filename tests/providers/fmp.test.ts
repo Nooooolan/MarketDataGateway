@@ -4,7 +4,7 @@ vi.mock('ky')
 import ky from 'ky'
 
 import { createFmpProvider } from '../../src/providers/fmp.js'
-import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction } from '../../src/providers/base.js'
+import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from '../../src/providers/base.js'
 
 describe('FmpProvider', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -214,6 +214,151 @@ describe('FmpProvider', () => {
     expect(result[0].transactionType).toBe('S-Sale')
     expect(result[0].shares).toBe(1000)
     expect(result[0].value).toBe(175000)
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchAnalystRatings aggregates grades into per-month counts', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2026-04-01', gradingCompany: 'Morgan Stanley', newGrade: 'Overweight', previousGrade: 'Equal-Weight' },
+        { date: '2026-04-15', gradingCompany: 'Goldman Sachs', newGrade: 'Buy', previousGrade: 'Neutral' },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: AnalystRating[] = await provider.fetchAnalystRatings!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-04')
+    // 'Overweight' contains no Buy/Outperform but does contain neither Hold/Neutral/Sell → defaults hold
+    // 'Buy' contains 'Buy' → buy
+    expect(result[0].buy).toBe(1)
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchPriceTarget maps targetConsensus to targetMean', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { targetHigh: 220, targetLow: 150, targetMedian: 185, targetConsensus: 190 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: PriceTarget = await provider.fetchPriceTarget!('AAPL')
+
+    expect(result.targetMean).toBe(190)
+    expect(result.targetHigh).toBe(220)
+    expect(result.targetLow).toBe(150)
+    expect(result.targetMedian).toBe(185)
+    expect(result.source).toBe('fmp')
+  })
+
+  it('fetchEpsEstimates maps estimatedEpsAvg to epsAvg and numberAnalystsEstimatedEps to numberAnalysts', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2026-06-30', estimatedEpsAvg: 1.52, estimatedEpsHigh: 1.65, estimatedEpsLow: 1.40, numberAnalystsEstimatedEps: 30 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: EpsEstimate[] = await provider.fetchEpsEstimates!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-06-30')
+    expect(result[0].epsAvg).toBe(1.52)
+    expect(result[0].epsHigh).toBe(1.65)
+    expect(result[0].epsLow).toBe(1.40)
+    expect(result[0].numberAnalysts).toBe(30)
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchEarnings maps actualEarningResult/estimatedEarning and computes surprise', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2026-03-31', actualEarningResult: 1.58, estimatedEarning: 1.52 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: EarningsResult[] = await provider.fetchEarnings!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-03-31')
+    expect(result[0].epsActual).toBe(1.58)
+    expect(result[0].epsEstimate).toBe(1.52)
+    expect(result[0].surprise).toBeCloseTo(0.06)
+    expect(result[0].surprisePercent).toBeCloseTo((0.06 / 1.52) * 100)
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchEarningsCalendar maps eps to epsEstimate and revenue to revenueEstimate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { symbol: 'AAPL', date: '2026-07-25', eps: 1.55, revenue: 95000000000 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: EarningsEvent[] = await provider.fetchEarningsCalendar!('2026-07-01', '2026-07-31')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].symbol).toBe('AAPL')
+    expect(result[0].date).toBe('2026-07-25')
+    expect(result[0].epsEstimate).toBe(1.55)
+    expect(result[0].revenueEstimate).toBe(95000000000)
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchDividends maps date to exDate and dividend to amount', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        historical: [
+          { date: '2026-02-10', dividend: 0.25, paymentDate: '2026-02-14', declarationDate: '2026-01-28' },
+        ],
+      }),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: DividendRecord[] = await provider.fetchDividends!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].exDate).toBe('2026-02-10')
+    expect(result[0].amount).toBe(0.25)
+    expect(result[0].paymentDate).toBe('2026-02-14')
+    expect(result[0].declarationDate).toBe('2026-01-28')
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchSplits maps numerator to toFactor and denominator to fromFactor', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        historical: [
+          { date: '2025-08-01', numerator: 4, denominator: 1 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: SplitRecord[] = await provider.fetchSplits!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2025-08-01')
+    expect(result[0].fromFactor).toBe(1)
+    expect(result[0].toFactor).toBe(4)
     expect(result[0].source).toBe('fmp')
   })
 })

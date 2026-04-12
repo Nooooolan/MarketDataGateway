@@ -237,3 +237,127 @@ describe('AlphaVantageProvider.fetchInsiderTransactions', () => {
     expect(result[1].title).toBe('')  // default('') applied when executive_title omitted
   })
 })
+
+describe('AlphaVantageProvider.fetchEpsEstimates', () => {
+  it('maps quarterlyEstimates to EpsEstimate array with parseFloat and ?? 0 fallback', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        quarterlyEstimates: [
+          {
+            fiscalDateEnding: '2026-06-30',
+            numberOfAnalysts: '30',
+            estimatedEPS: '1.52',
+            estimatedEPSHigh: '1.65',
+            estimatedEPSLow: '1.40',
+          },
+        ],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchEpsEstimates!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-06-30')
+    expect(result[0].epsAvg).toBeCloseTo(1.52, 2)
+    expect(result[0].epsHigh).toBeCloseTo(1.65, 2)
+    expect(result[0].epsLow).toBeCloseTo(1.40, 2)
+    expect(result[0].numberAnalysts).toBe(30)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchEarnings', () => {
+  it('maps quarterlyEarnings to EarningsResult array with null for missing values', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        quarterlyEarnings: [
+          {
+            fiscalDateEnding: '2026-03-31',
+            reportedEPS: '1.58',
+            estimatedEPS: '1.52',
+            surprise: '0.06',
+            surprisePercentage: '3.95',
+          },
+        ],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchEarnings!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-03-31')
+    expect(result[0].epsActual).toBeCloseTo(1.58, 2)
+    expect(result[0].epsEstimate).toBeCloseTo(1.52, 2)
+    expect(result[0].surprise).toBeCloseTo(0.06, 2)
+    expect(result[0].surprisePercent).toBeCloseTo(3.95, 2)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchEarningsCalendar', () => {
+  it('maps earnings calendar events and parses epsEstimate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [{ symbol: 'AAPL', reportDate: '2026-07-25', estimate: '1.55' }],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchEarningsCalendar!()
+
+    expect(result).toHaveLength(1)
+    expect(result[0].symbol).toBe('AAPL')
+    expect(result[0].date).toBe('2026-07-25')
+    expect(result[0].epsEstimate).toBeCloseTo(1.55, 2)
+    expect(result[0].revenueEstimate).toBeNull()
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchDividends', () => {
+  it('maps dividend data fields correctly', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [
+          {
+            ex_dividend_date: '2026-02-10',
+            amount: '0.25',
+            payment_date: '2026-02-14',
+            declaration_date: '2026-01-28',
+          },
+        ],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchDividends!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].exDate).toBe('2026-02-10')
+    expect(result[0].amount).toBeCloseTo(0.25, 2)
+    expect(result[0].paymentDate).toBe('2026-02-14')
+    expect(result[0].declarationDate).toBe('2026-01-28')
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchSplits', () => {
+  it('parses split_factor string into toFactor and fromFactor', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [{ effective_date: '2025-08-01', split_factor: '4:1' }],
+      }),
+    } as any)
+
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchSplits!('AAPL')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2025-08-01')
+    expect(result[0].toFactor).toBe(4)
+    expect(result[0].fromFactor).toBe(1)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})

@@ -4,7 +4,7 @@ vi.mock('ky')
 import ky from 'ky'
 
 import { createTwelveDataProvider } from '../../src/providers/twelvedata.js'
-import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem } from '../../src/providers/base.js'
+import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from '../../src/providers/base.js'
 
 describe('TwelveDataProvider', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -219,6 +219,165 @@ describe('TwelveDataProvider', () => {
     expect(result[0].shares).toBe(10000)
     expect(result[0].value).toBe(1750000)
     expect(result[0].title).toBe('')
+    expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchAnalystRatings maps recommendations array to AnalystRating[]', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        recommendations: [
+          { period: '2026-04-01', buy: 20, hold: 5, sell: 2, strongBuy: 8, strongSell: 1 },
+        ],
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchAnalystRatings!('AAPL') as AnalystRating[]
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-04-01')
+    expect(result[0].buy).toBe(20)
+    expect(result[0].hold).toBe(5)
+    expect(result[0].sell).toBe(2)
+    expect(result[0].strongBuy).toBe(8)
+    expect(result[0].strongSell).toBe(1)
+    expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchPriceTarget maps high/low/median/average to PriceTarget shape', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        high: 220, low: 150, median: 185, average: 190,
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchPriceTarget!('AAPL') as PriceTarget
+
+    expect(result.symbol).toBe('AAPL')
+    expect(result.targetHigh).toBe(220)
+    expect(result.targetLow).toBe(150)
+    expect(result.targetMedian).toBe(185)
+    expect(result.targetMean).toBe(190)
+    expect(result.source).toBe('twelvedata')
+  })
+
+  it('fetchEpsEstimates maps earning_estimate array to EpsEstimate[]', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        earning_estimate: [
+          { date: '2026-06-30', epsAvg: 1.52, epsHigh: 1.65, epsLow: 1.40, numberAnalysts: 30 },
+        ],
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchEpsEstimates!('AAPL') as EpsEstimate[]
+
+    expect(result).toHaveLength(1)
+    expect(result[0].period).toBe('2026-06-30')
+    expect(result[0].epsAvg).toBe(1.52)
+    expect(result[0].epsHigh).toBe(1.65)
+    expect(result[0].epsLow).toBe(1.40)
+    expect(result[0].numberAnalysts).toBe(30)
+    expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchEarnings maps earnings array and computes surprise values', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        earnings: [
+          { date: '2026-03-31', eps_actual: 1.58, eps_estimate: 1.52 },
+        ],
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchEarnings!('AAPL') as EarningsResult[]
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-03-31')
+    expect(result[0].epsActual).toBe(1.58)
+    expect(result[0].epsEstimate).toBe(1.52)
+    expect(result[0].surprise).toBeCloseTo(0.06, 5)
+    expect(result[0].surprisePercent).toBeCloseTo((0.06 / 1.52) * 100, 3)
+    expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchEarningsCalendar uses symbol param and maps to EarningsEvent[]', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        earnings: [
+          { symbol: 'AAPL', date: '2026-07-25', eps_estimate: 1.55, revenue_estimate: 95000000000 },
+        ],
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchEarningsCalendar!(undefined, undefined, 'AAPL') as EarningsEvent[]
+
+    expect(ky.get).toHaveBeenCalledWith(
+      'https://api.twelvedata.com/earnings_calendar',
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'AAPL', apikey: 'test-key' }),
+      }),
+    )
+    expect(result).toHaveLength(1)
+    expect(result[0].symbol).toBe('AAPL')
+    expect(result[0].date).toBe('2026-07-25')
+    expect(result[0].epsEstimate).toBe(1.55)
+    expect(result[0].revenueEstimate).toBe(95000000000)
+    expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchDividends maps payment_date to exDate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        dividends: [
+          { payment_date: '2026-02-10', amount: 0.25 },
+        ],
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchDividends!('AAPL') as DividendRecord[]
+
+    expect(result).toHaveLength(1)
+    expect(result[0].exDate).toBe('2026-02-10')
+    expect(result[0].amount).toBe(0.25)
+    expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchSplits parses ratio string into fromFactor and toFactor', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        splits: [
+          { date: '2025-08-01', ratio: '4:1' },
+        ],
+      }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', {
+      rateLimitMinTime: 0,
+    })
+    const result = await provider.fetchSplits!('AAPL') as SplitRecord[]
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2025-08-01')
+    expect(result[0].toFactor).toBe(4)
+    expect(result[0].fromFactor).toBe(1)
     expect(result[0].source).toBe('twelvedata')
   })
 })
