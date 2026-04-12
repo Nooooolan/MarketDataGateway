@@ -373,3 +373,127 @@ describe('GET /v1/provider/:source/splits/:symbol', () => {
     expect(body[0].toFactor).toBe(4)
   })
 })
+
+const batch3Provider: Provider = {
+  name: 'test',
+  fetchForexQuote: async (pair) => ({ pair, rate: 1.085, timestamp: '2026-04-12', source: 'test' }),
+  fetchForexOHLCV: async () => [{ date: '2026-04-11', open: 1.08, high: 1.09, low: 1.075, close: 1.085, volume: 0, source: 'test' }],
+  fetchCryptoQuote: async (pair) => ({ pair, price: 69500, timestamp: '2026-04-12', source: 'test' }),
+  fetchCryptoOHLCV: async () => [{ date: '2026-04-11', open: 69000, high: 70000, low: 68000, close: 69500, volume: 1000, source: 'test' }],
+  fetchCommodityQuote: async (symbol) => ({ symbol, price: 82.5, timestamp: '2026-04-12', source: 'test' }),
+  fetchCommodityOHLCV: async () => [{ date: '2026-04-11', open: 82, high: 83, low: 81, close: 82.5, volume: 50000, source: 'test' }],
+  fetchETFProfile: async (symbol) => ({ symbol, name: 'SPDR S&P 500', source: 'test' }),
+  fetchETFHoldings: async () => [{ symbol: 'AAPL', name: 'Apple Inc', weight: 7.2, source: 'test' }],
+}
+
+describe('GET /v1/provider/:source/forex-quote', () => {
+  it('returns 200 with forex quote', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/forex-quote?pair=EUR/USD')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any
+    expect(body.rate).toBe(1.085)
+  })
+
+  it('returns 400 when pair query param is missing', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/forex-quote')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/forex-ohlcv', () => {
+  it('returns 200 with forex OHLCV bars', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/forex-ohlcv?pair=EUR/USD&start=2026-04-01&end=2026-04-12')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].close).toBe(1.085)
+  })
+})
+
+describe('GET /v1/provider/:source/crypto-quote', () => {
+  it('returns 200 with crypto quote', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/crypto-quote?pair=BTC/USD')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any
+    expect(body.price).toBe(69500)
+  })
+})
+
+describe('GET /v1/provider/:source/crypto-ohlcv', () => {
+  it('returns 200 with crypto OHLCV bars', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/crypto-ohlcv?pair=BTC/USD&start=2026-04-01&end=2026-04-12')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].close).toBe(69500)
+  })
+
+  it('returns 400 when pair query param is missing', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/crypto-ohlcv?start=2026-04-01&end=2026-04-12')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/commodity-quote/:symbol', () => {
+  it('returns 200 with commodity quote', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/commodity-quote/CL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any
+    expect(body.price).toBe(82.5)
+  })
+})
+
+describe('GET /v1/provider/:source/commodity-ohlcv/:symbol', () => {
+  it('returns 200 with commodity OHLCV bars', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/commodity-ohlcv/CL?start=2026-04-01&end=2026-04-12')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].close).toBe(82.5)
+  })
+})
+
+describe('GET /v1/provider/:source/etf-profile/:symbol', () => {
+  it('returns 200 with ETF profile', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/etf-profile/SPY')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any
+    expect(body.name).toBe('SPDR S&P 500')
+  })
+})
+
+describe('GET /v1/provider/:source/etf-holdings/:symbol', () => {
+  it('returns 200 with ETF holdings', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch3Provider]))
+
+    const res = await app.request('/v1/provider/test/etf-holdings/SPY')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].weight).toBe(7.2)
+  })
+})

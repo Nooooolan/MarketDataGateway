@@ -302,6 +302,99 @@ export function createProviderRouter(providers: Provider[]) {
     }
   })
 
+  app.get('/:source/forex-quote', async c => {
+    const source = c.req.param('source')
+    const pair = c.req.query('pair')
+    if (!pair) return c.json({ error: 'pair query parameter is required' }, 400)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchForexQuote) return c.json({ error: `Provider '${source}' does not support fetchForexQuote` }, 400)
+    try { return c.json(await provider.fetchForexQuote(pair)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/forex-ohlcv', async c => {
+    const source = c.req.param('source')
+    const pair = c.req.query('pair')
+    const start = c.req.query('start')
+    const end = c.req.query('end')
+    if (!pair) return c.json({ error: 'pair query parameter is required' }, 400)
+    if (!start || !end) return c.json({ error: 'start and end query parameters are required' }, 400)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchForexOHLCV) return c.json({ error: `Provider '${source}' does not support fetchForexOHLCV` }, 400)
+    try { return c.json(await provider.fetchForexOHLCV(pair, start, end)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/crypto-quote', async c => {
+    const source = c.req.param('source')
+    const pair = c.req.query('pair')
+    if (!pair) return c.json({ error: 'pair query parameter is required' }, 400)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchCryptoQuote) return c.json({ error: `Provider '${source}' does not support fetchCryptoQuote` }, 400)
+    try { return c.json(await provider.fetchCryptoQuote(pair)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/crypto-ohlcv', async c => {
+    const source = c.req.param('source')
+    const pair = c.req.query('pair')
+    const start = c.req.query('start')
+    const end = c.req.query('end')
+    if (!pair) return c.json({ error: 'pair query parameter is required' }, 400)
+    if (!start || !end) return c.json({ error: 'start and end query parameters are required' }, 400)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchCryptoOHLCV) return c.json({ error: `Provider '${source}' does not support fetchCryptoOHLCV` }, 400)
+    try { return c.json(await provider.fetchCryptoOHLCV(pair, start, end)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/commodity-quote/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchCommodityQuote) return c.json({ error: `Provider '${source}' does not support fetchCommodityQuote` }, 400)
+    try { return c.json(await provider.fetchCommodityQuote(symbol)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/commodity-ohlcv/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const start = c.req.query('start')
+    const end = c.req.query('end')
+    if (!start || !end) return c.json({ error: 'start and end query parameters are required' }, 400)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchCommodityOHLCV) return c.json({ error: `Provider '${source}' does not support fetchCommodityOHLCV` }, 400)
+    try { return c.json(await provider.fetchCommodityOHLCV(symbol, start, end)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/etf-profile/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchETFProfile) return c.json({ error: `Provider '${source}' does not support fetchETFProfile` }, 400)
+    try { return c.json(await provider.fetchETFProfile(symbol)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/etf-holdings/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchETFHoldings) return c.json({ error: `Provider '${source}' does not support fetchETFHoldings` }, 400)
+    try { return c.json(await provider.fetchETFHoldings(symbol)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
   app.get('/:source/global-news', async c => {
     const source = c.req.param('source')
     const currDate = c.req.query('currDate') ?? new Date().toISOString().split('T')[0]
