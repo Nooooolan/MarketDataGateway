@@ -198,6 +198,110 @@ export function createProviderRouter(providers: Provider[]) {
     }
   })
 
+  app.get('/:source/analyst-ratings/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchAnalystRatings) return c.json({ error: `Provider '${source}' does not support fetchAnalystRatings` }, 400)
+    try {
+      return c.json(await provider.fetchAnalystRatings(symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/price-target/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchPriceTarget) return c.json({ error: `Provider '${source}' does not support fetchPriceTarget` }, 400)
+    try {
+      return c.json(await provider.fetchPriceTarget(symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/eps-estimates/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchEpsEstimates) return c.json({ error: `Provider '${source}' does not support fetchEpsEstimates` }, 400)
+    try {
+      return c.json(await provider.fetchEpsEstimates(symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/earnings/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchEarnings) return c.json({ error: `Provider '${source}' does not support fetchEarnings` }, 400)
+    try {
+      return c.json(await provider.fetchEarnings(symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/earnings-calendar', async c => {
+    const source = c.req.param('source')
+    const from = c.req.query('from')
+    const to = c.req.query('to')
+    const symbol = c.req.query('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchEarningsCalendar) return c.json({ error: `Provider '${source}' does not support fetchEarningsCalendar` }, 400)
+    try {
+      return c.json(await provider.fetchEarningsCalendar(from, to, symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/dividends/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const from = c.req.query('from')
+    const to = c.req.query('to')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchDividends) return c.json({ error: `Provider '${source}' does not support fetchDividends` }, 400)
+    try {
+      return c.json(await provider.fetchDividends(symbol, from, to))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/splits/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const from = c.req.query('from')
+    const to = c.req.query('to')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchSplits) return c.json({ error: `Provider '${source}' does not support fetchSplits` }, 400)
+    try {
+      return c.json(await provider.fetchSplits(symbol, from, to))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
   app.get('/:source/global-news', async c => {
     const source = c.req.param('source')
     const currDate = c.req.query('currDate') ?? new Date().toISOString().split('T')[0]

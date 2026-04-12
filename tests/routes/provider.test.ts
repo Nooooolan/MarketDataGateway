@@ -269,3 +269,107 @@ describe('GET /v1/provider/fred/releases', () => {
     expect(body[0].name).toBe('GDP')
   })
 })
+
+const batch2Provider: Provider = {
+  name: 'test',
+  fetchAnalystRatings: async () => [{ period: '2026-04-01', buy: 20, hold: 5, sell: 2, strongBuy: 8, strongSell: 1, source: 'test' }],
+  fetchPriceTarget: async (symbol) => ({ symbol, targetHigh: 220, targetLow: 150, targetMean: 190, targetMedian: 185, source: 'test' }),
+  fetchEpsEstimates: async () => [{ period: '2026-06-30', epsAvg: 1.52, epsHigh: 1.65, epsLow: 1.40, numberAnalysts: 30, source: 'test' }],
+  fetchEarnings: async () => [{ date: '2026-03-31', epsActual: 1.58, epsEstimate: 1.52, surprise: 0.06, surprisePercent: 3.95, source: 'test' }],
+  fetchEarningsCalendar: async () => [{ symbol: 'AAPL', date: '2026-07-25', epsEstimate: 1.55, revenueEstimate: null, source: 'test' }],
+  fetchDividends: async () => [{ exDate: '2026-02-10', amount: 0.25, source: 'test' }],
+  fetchSplits: async () => [{ date: '2025-08-01', fromFactor: 1, toFactor: 4, source: 'test' }],
+}
+
+describe('GET /v1/provider/:source/analyst-ratings/:symbol', () => {
+  it('returns 200 with analyst ratings', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/analyst-ratings/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].buy).toBe(20)
+  })
+
+  it('returns 400 when provider does not support fetchAnalystRatings', async () => {
+    const p: Provider = { name: 'test' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([p]))
+
+    const res = await app.request('/v1/provider/test/analyst-ratings/AAPL')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/price-target/:symbol', () => {
+  it('returns 200 with price target', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/price-target/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any
+    expect(body.targetMean).toBe(190)
+  })
+})
+
+describe('GET /v1/provider/:source/eps-estimates/:symbol', () => {
+  it('returns 200 with EPS estimates', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/eps-estimates/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].epsAvg).toBe(1.52)
+  })
+})
+
+describe('GET /v1/provider/:source/earnings/:symbol', () => {
+  it('returns 200 with earnings', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/earnings/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].epsActual).toBe(1.58)
+  })
+})
+
+describe('GET /v1/provider/:source/earnings-calendar', () => {
+  it('returns 200 with earnings calendar', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/earnings-calendar?from=2026-07-01&to=2026-08-01')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].symbol).toBe('AAPL')
+  })
+})
+
+describe('GET /v1/provider/:source/dividends/:symbol', () => {
+  it('returns 200 with dividends', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/dividends/AAPL?from=2026-01-01&to=2026-12-31')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].amount).toBe(0.25)
+  })
+})
+
+describe('GET /v1/provider/:source/splits/:symbol', () => {
+  it('returns 200 with splits', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([batch2Provider]))
+
+    const res = await app.request('/v1/provider/test/splits/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as any[]
+    expect(body[0].toFactor).toBe(4)
+  })
+})
