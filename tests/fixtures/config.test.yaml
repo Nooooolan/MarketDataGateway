@@ -1,0 +1,10 @@
+providers:
+  finnhub:
+    enabled: true
+    apiKey: "test-key-123"
+    baseUrl: "https://finnhub.io/api/v1"
+  alphavantage:
+    enabled: false
+    apiKey: ""
+server:
+  port: 3001

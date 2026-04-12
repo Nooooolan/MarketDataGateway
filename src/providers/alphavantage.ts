@@ -1,0 +1,260 @@
+import ky from 'ky'
+import Bottleneck from 'bottleneck'
+import { z } from 'zod'
+import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency } from './base.js'
+
+const GlobalQuoteSchema = z.object({
+  'Global Quote': z.object({
+    '01. symbol': z.string(),
+    '05. price': z.string(),
+    '09. change': z.string(),
+    '10. change percent': z.string(),
+    '07. latest trading day': z.string(),
+  }),
+})
+
+const TimeSeriesBarSchema = z.object({
+  '1. open': z.string(),
+  '2. high': z.string(),
+  '3. low': z.string(),
+  '4. close': z.string(),
+  '5. adjusted close': z.string(),
+  '6. volume': z.string(),
+})
+
+const TimeSeriesDailySchema = z.object({
+  'Time Series (Daily)': z.record(z.string(), TimeSeriesBarSchema),
+})
+
+const OverviewSchema = z.record(z.string(), z.any())
+
+const FinancialReportSchema = z.object({
+  fiscalDateEnding: z.string(),
+}).catchall(z.string())
+
+const BalanceSheetResponseSchema = z.object({
+  symbol: z.string(),
+  quarterlyReports: z.array(FinancialReportSchema).default([]),
+  annualReports: z.array(FinancialReportSchema).default([]),
+})
+
+const NewsFeedItemSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  time_published: z.string(),
+  summary: z.string().optional(),
+  source: z.string().optional(),
+})
+
+const NewsSentimentResponseSchema = z.object({
+  feed: z.array(NewsFeedItemSchema).default([]),
+})
+
+export function createAlphaVantageProvider(
+  apiKey: string,
+  baseUrl: string,
+  options?: { rateLimitMinTime?: number },
+): Provider {
+  const limiter = new Bottleneck({
+    minTime: options?.rateLimitMinTime ?? 12000, // 5 req/min
+    maxConcurrent: 1,
+  })
+
+  return {
+    name: 'alphavantage',
+
+    fetchQuote: (symbol: string): Promise<QuoteResult> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'GLOBAL_QUOTE', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = GlobalQuoteSchema.parse(raw)
+
+        const q = data['Global Quote']
+        return {
+          symbol: q['01. symbol'],
+          price: parseFloat(q['05. price']),
+          change: parseFloat(q['09. change']),
+          changePercent: parseFloat(q['10. change percent'].replace('%', '')),
+          timestamp: q['07. latest trading day'],
+          source: 'alphavantage',
+        }
+      }),
+
+    fetchOHLCV: (symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const start = new Date(startDate)
+        const daysDiff = (Date.now() - start.getTime()) / (1000 * 60 * 60 * 24)
+        // AV compact mode covers last 100 data points (~5 months of trading days)
+        const outputsize = daysDiff <= 100 ? 'compact' : 'full'
+
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: {
+              function: 'TIME_SERIES_DAILY_ADJUSTED',
+              symbol,
+              outputsize,
+              apikey: apiKey,
+            },
+          })
+          .json()
+
+        const parsed = TimeSeriesDailySchema.parse(raw)
+
+        return Object.entries(parsed['Time Series (Daily)'])
+          .filter(([date]) => date >= startDate && date <= endDate)
+          .map(([date, bar]) => {
+            const rawClose = parseFloat(bar['4. close'])
+            const adjClose = parseFloat(bar['5. adjusted close'])
+            const adjFactor = rawClose === 0 ? 1 : adjClose / rawClose
+            return {
+              date,
+              open: parseFloat(bar['1. open']) * adjFactor,
+              high: parseFloat(bar['2. high']) * adjFactor,
+              low: parseFloat(bar['3. low']) * adjFactor,
+              close: adjClose,
+              volume: parseFloat(bar['6. volume']),
+              source: 'alphavantage',
+            }
+          })
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchFundamentals: (symbol: string, _currDate?: string): Promise<FundamentalsResult> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'OVERVIEW', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = OverviewSchema.parse(raw)
+        return { symbol, ...data, source: 'alphavantage' } as FundamentalsResult
+      }),
+
+    fetchBalanceSheet: (symbol: string, freq: StatementFrequency = 'quarterly', currDate?: string): Promise<FinancialStatement> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'BALANCE_SHEET', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = BalanceSheetResponseSchema.parse(raw)
+        const reports = freq === 'quarterly' ? data.quarterlyReports : data.annualReports
+        const filtered = currDate ? reports.filter(r => r.fiscalDateEnding <= currDate) : reports
+        return { symbol, freq, reports: filtered, source: 'alphavantage' }
+      }),
+
+    fetchCashFlow: (symbol: string, freq: StatementFrequency = 'quarterly', currDate?: string): Promise<FinancialStatement> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'CASH_FLOW', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = BalanceSheetResponseSchema.parse(raw)
+        const reports = freq === 'quarterly' ? data.quarterlyReports : data.annualReports
+        const filtered = currDate ? reports.filter(r => r.fiscalDateEnding <= currDate) : reports
+        return { symbol, freq, reports: filtered, source: 'alphavantage' }
+      }),
+
+    fetchIncomeStatement: (symbol: string, freq: StatementFrequency = 'quarterly', currDate?: string): Promise<FinancialStatement> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'INCOME_STATEMENT', symbol, apikey: apiKey },
+          })
+          .json()
+        const data = BalanceSheetResponseSchema.parse(raw)
+        const reports = freq === 'quarterly' ? data.quarterlyReports : data.annualReports
+        const filtered = currDate ? reports.filter(r => r.fiscalDateEnding <= currDate) : reports
+        return { symbol, freq, reports: filtered, source: 'alphavantage' }
+      }),
+
+    fetchInsiderTransactions: (symbol: string): Promise<InsiderTransaction[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'INSIDER_TRANSACTIONS', symbol, apikey: apiKey },
+          })
+          .json()
+        const InsiderSchema = z.object({
+          data: z.array(z.object({
+            transaction_date: z.string(),
+            executive: z.string(),
+            executive_title: z.string().optional().default(''),
+            transaction_type: z.string(),
+            shares: z.string(),
+            value: z.string().optional().default('0'),
+          })).default([]),
+        })
+        const data = InsiderSchema.parse(raw)
+        return data.data.map(t => ({
+          date: t.transaction_date,
+          insider: t.executive,
+          title: t.executive_title,
+          transactionType: t.transaction_type,
+          shares: parseFloat(t.shares) || 0,
+          value: parseFloat(t.value) || 0,
+          source: 'alphavantage',
+        }))
+      }),
+
+    fetchNews: (symbol: string, startDate?: string, endDate?: string, limit = 10): Promise<NewsItem[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = {
+          function: 'NEWS_SENTIMENT',
+          tickers: symbol,
+          limit: String(Math.min(limit, 50)),
+          apikey: apiKey,
+        }
+        if (startDate) params.time_from = startDate.replace(/-/g, '') + 'T0000'
+        if (endDate) params.time_to = endDate.replace(/-/g, '') + 'T2359'
+
+        const raw = await ky.get(`${baseUrl}/query`, { searchParams: params }).json()
+        const data = NewsSentimentResponseSchema.parse(raw)
+        return data.feed.slice(0, limit).map(item => ({
+          title: item.title,
+          url: item.url,
+          publishedAt: new Date(
+            item.time_published.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/, '$1-$2-$3T$4:$5:$6Z')
+          ).toISOString(),
+          summary: item.summary,
+          source: 'alphavantage',
+        }))
+      }),
+
+    fetchGlobalNews: (currDate: string, lookbackDays = 7, limit = 10): Promise<NewsItem[]> =>
+      limiter.schedule(async () => {
+        const endDt = new Date(currDate)
+        const startDt = new Date(currDate)
+        startDt.setDate(startDt.getDate() - lookbackDays)
+        const timeTo = endDt.toISOString().replace(/[-:T]/g, '').slice(0, 8) + 'T2359'
+        const timeFrom = startDt.toISOString().replace(/[-:T]/g, '').slice(0, 8) + 'T0000'
+
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: {
+              function: 'NEWS_SENTIMENT',
+              topics: 'financial_markets,economy_macro,economy_monetary',
+              time_from: timeFrom,
+              time_to: timeTo,
+              limit: String(Math.min(limit, 50)),
+              apikey: apiKey,
+            },
+          })
+          .json()
+        const data = NewsSentimentResponseSchema.parse(raw)
+        return data.feed.slice(0, limit).map(item => ({
+          title: item.title,
+          url: item.url,
+          publishedAt: new Date(
+            item.time_published.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/, '$1-$2-$3T$4:$5:$6Z')
+          ).toISOString(),
+          summary: item.summary,
+          source: 'alphavantage',
+        }))
+      }),
+  }
+}

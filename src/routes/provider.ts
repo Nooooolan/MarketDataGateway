@@ -1,0 +1,218 @@
+import { Hono } from 'hono'
+import { HTTPError, TimeoutError } from 'ky'
+import type { Provider } from '../providers/base.js'
+
+function errorResponse(error: unknown): { status: number; message: string } {
+  if (error instanceof HTTPError) return { status: error.response.status, message: error.message }
+  if (error instanceof TimeoutError) return { status: 504, message: 'Provider request timed out' }
+  return { status: 500, message: error instanceof Error ? error.message : 'Unknown error' }
+}
+
+export function createProviderRouter(providers: Provider[]) {
+  const app = new Hono()
+  const registry = new Map(providers.map(p => [p.name, p]))
+
+  app.get('/fred/series-search', async c => {
+    const provider = registry.get('fred')
+    if (!provider?.fetchSeriesSearch) return c.json({ error: 'FRED provider not enabled or does not support series search' }, 404)
+    const q = c.req.query('q') ?? ''
+    const limit = Math.max(1, Number(c.req.query('limit')) || 20)
+    try {
+      return c.json(await provider.fetchSeriesSearch(q, limit))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/fred/series-metadata/:seriesId', async c => {
+    const provider = registry.get('fred')
+    if (!provider?.fetchSeriesMetadata) return c.json({ error: 'FRED provider not enabled or does not support series metadata' }, 404)
+    const seriesId = c.req.param('seriesId')
+    try {
+      return c.json(await provider.fetchSeriesMetadata(seriesId))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/fred/categories/:categoryId?', async c => {
+    const provider = registry.get('fred')
+    if (!provider?.fetchCategories) return c.json({ error: 'FRED provider not enabled or does not support categories' }, 404)
+    const categoryId = Number(c.req.param('categoryId')) || 0
+    try {
+      return c.json(await provider.fetchCategories(categoryId))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/fred/releases', async c => {
+    const provider = registry.get('fred')
+    if (!provider?.fetchReleases) return c.json({ error: 'FRED provider not enabled or does not support releases' }, 404)
+    const limit = Math.max(1, Number(c.req.query('limit')) || 20)
+    try {
+      return c.json(await provider.fetchReleases(limit))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/fred/series/:seriesId', async c => {
+    const provider = registry.get('fred')
+    if (!provider?.fetchEconomicSeries) return c.json({ error: 'FRED provider not enabled' }, 404)
+    const seriesId = c.req.param('seriesId')
+    try {
+      return c.json(await provider.fetchEconomicSeries(seriesId))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/quote/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchQuote) return c.json({ error: `Provider '${source}' does not support quotes` }, 400)
+    try {
+      return c.json(await provider.fetchQuote(symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/news/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const startDate = c.req.query('start')
+    const endDate = c.req.query('end')
+    const limit = Math.max(1, Number(c.req.query('limit')) || 10)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchNews) return c.json({ error: `Provider '${source}' does not support news` }, 400)
+    try {
+      return c.json(await provider.fetchNews(symbol, startDate, endDate, limit))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/ohlcv/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const start = c.req.query('start')
+    const end = c.req.query('end')
+    if (!start || !end) return c.json({ error: 'start and end query parameters are required' }, 400)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchOHLCV) return c.json({ error: `Provider '${source}' does not support fetchOHLCV` }, 400)
+    try {
+      return c.json(await provider.fetchOHLCV(symbol, start, end))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/fundamentals/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const currDate = c.req.query('currDate')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchFundamentals) return c.json({ error: `Provider '${source}' does not support fetchFundamentals` }, 400)
+    try {
+      return c.json(await provider.fetchFundamentals(symbol, currDate))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/balance-sheet/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const freq = (c.req.query('freq') ?? 'quarterly') as 'quarterly' | 'annual'
+    const currDate = c.req.query('currDate')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchBalanceSheet) return c.json({ error: `Provider '${source}' does not support fetchBalanceSheet` }, 400)
+    try {
+      return c.json(await provider.fetchBalanceSheet(symbol, freq, currDate))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/cash-flow/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const freq = (c.req.query('freq') ?? 'quarterly') as 'quarterly' | 'annual'
+    const currDate = c.req.query('currDate')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchCashFlow) return c.json({ error: `Provider '${source}' does not support fetchCashFlow` }, 400)
+    try {
+      return c.json(await provider.fetchCashFlow(symbol, freq, currDate))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/income-statement/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const freq = (c.req.query('freq') ?? 'quarterly') as 'quarterly' | 'annual'
+    const currDate = c.req.query('currDate')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchIncomeStatement) return c.json({ error: `Provider '${source}' does not support fetchIncomeStatement` }, 400)
+    try {
+      return c.json(await provider.fetchIncomeStatement(symbol, freq, currDate))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/insider-transactions/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchInsiderTransactions) return c.json({ error: `Provider '${source}' does not support fetchInsiderTransactions` }, 400)
+    try {
+      return c.json(await provider.fetchInsiderTransactions(symbol))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  app.get('/:source/global-news', async c => {
+    const source = c.req.param('source')
+    const currDate = c.req.query('currDate') ?? new Date().toISOString().split('T')[0]
+    const lookback = Math.max(1, Number(c.req.query('lookback')) || 7)
+    const limit = Math.max(1, Number(c.req.query('limit')) || 10)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchGlobalNews) return c.json({ error: `Provider '${source}' does not support fetchGlobalNews` }, 400)
+    try {
+      return c.json(await provider.fetchGlobalNews(currDate, lookback, limit))
+    } catch (err) {
+      const { status, message } = errorResponse(err)
+      return c.json({ error: message }, status as 400 | 401 | 403 | 404 | 429 | 500 | 504)
+    }
+  })
+
+  return app
+}

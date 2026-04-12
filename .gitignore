@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Config with secrets
+config.yaml
+.env
+.env.*
+!.env.example
+
+# Test coverage
+coverage/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
