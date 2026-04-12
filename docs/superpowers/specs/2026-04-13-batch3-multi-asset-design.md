@@ -63,7 +63,7 @@ export interface ETFHolding {
 }
 ```
 
-OHLCV 复用现有 `OHLCVBar` 类型。
+OHLCV 复用现有 `OHLCVBar` 类型。实现时需移除 `base.ts` 中 OHLCVBar.close 字段的 `// Always split & dividend adjusted` 注释，因为该描述不适用于外汇、加密货币、商品等非股票资产。
 
 ---
 
@@ -136,7 +136,7 @@ export type Provider = BaseProvider & Partial<
 | fetchETFProfile | ✓ | ✓ | ✓ | ✓ |
 | fetchETFHoldings | | ✓ | ✓ | ✓ |
 
-- Finnhub：无加密货币报价端点（仅 candle），无商品端点，无 ETF Holdings
+- Finnhub：无加密货币报价端点（仅 candle），无商品端点
 - AlphaVantage：ETF_PROFILE 仅含概况，不含个股持仓明细
 
 ---
@@ -155,7 +155,7 @@ export type Provider = BaseProvider & Partial<
 | fetchCommodityOHLCV | `function={symbol}&interval=daily` | 按日期范围过滤 |
 | fetchETFProfile | `function=ETF_PROFILE&symbol=` | 直接用 |
 
-### Finnhub（+4 方法）
+### Finnhub（+5 方法）
 
 | 方法 | API 端点 | pair 转换 |
 |---|---|---|
@@ -163,6 +163,7 @@ export type Provider = BaseProvider & Partial<
 | fetchForexOHLCV | `GET /forex/candle?symbol=OANDA:{from}_{to}&resolution=D&from=&to=` | "EUR/USD" → "OANDA:EUR_USD"，from/to 为 Unix 时间戳 |
 | fetchCryptoOHLCV | `GET /crypto/candle?symbol=BINANCE:{from}-{to}&resolution=D&from=&to=` | "BTC/USD" → "BINANCE:BTC-USD" |
 | fetchETFProfile | `GET /etf/profile?symbol=` | 直接用 |
+| fetchETFHoldings | `GET /etf/holdings?symbol=` | 直接用 |
 
 ### FMP（+8 方法）
 
@@ -198,7 +199,9 @@ export type Provider = BaseProvider & Partial<
 
 ### 新增 Provider 路由（8 条）
 
-外汇/加密货币 pair 参数通过查询参数传递（避免斜杠在 URL path 中的编码问题）：
+外汇/加密货币 pair 参数通过查询参数传递（避免斜杠在 URL path 中的编码问题）。commodity/ETF 的纯 symbol 继续用路径参数，与 Batch 1+2 的 `/:source/quote/:symbol` 风格保持一致。
+
+> **设计权衡：** 不同资产类型的参数来源不同（pair 用 query，symbol 用 path），这增加了路由层的碎片化。当前保持与 Batch 1+2 一致的 positional-param 函数签名风格。如果后续 Batch 路由持续增长，可考虑重构为参数对象风格（如 `fetchForexOHLCV({ pair, start, end })`）+ 统一的 router 参数组装层。
 
 ```
 GET /v1/provider/:source/forex-quote?pair=EUR/USD
@@ -222,7 +225,7 @@ Batch 3 **不新增聚合端点**。理由：
 
 ## 7. 工作量
 
-- 新增方法实现：27 个（AV 7 + Finnhub 4 + FMP 8 + TD 8）
+- 新增方法实现：28 个（AV 7 + Finnhub 5 + FMP 8 + TD 8）
 - 新增能力接口：8 个 + 8 个类型守卫
 - 新增数据类型：5 个
 - 新增路由：8 条 provider
