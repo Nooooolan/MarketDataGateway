@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
 
 const FinnhubQuoteSchema = z.object({
   c: z.number(),
@@ -43,6 +43,46 @@ const FinnhubInsiderSchema = z.object({
     transactionPrice: z.number().default(0),
   })).default([]),
 })
+
+const FinnhubRecommendationSchema = z.array(z.object({
+  period: z.string(), buy: z.number(), hold: z.number(), sell: z.number(),
+  strongBuy: z.number(), strongSell: z.number(),
+}))
+
+const FinnhubPriceTargetSchema = z.object({
+  targetHigh: z.number(), targetLow: z.number(),
+  targetMean: z.number(), targetMedian: z.number(),
+})
+
+const FinnhubEpsEstimateSchema = z.object({
+  data: z.array(z.object({
+    period: z.string(), epsAvg: z.number().nullable(),
+    epsHigh: z.number().nullable(), epsLow: z.number().nullable(),
+    numberAnalysts: z.number(),
+  })).default([]),
+})
+
+const FinnhubEarningsSchema = z.array(z.object({
+  period: z.string(), actual: z.number().nullable(), estimate: z.number().nullable(),
+  surprise: z.number().nullable(), surprisePercent: z.number().nullable(),
+}))
+
+const FinnhubEarningsCalendarSchema = z.object({
+  earningsCalendar: z.array(z.object({
+    symbol: z.string(), date: z.string(),
+    epsEstimate: z.number().nullable().default(null),
+    revenueEstimate: z.number().nullable().default(null),
+  })).default([]),
+})
+
+const FinnhubDividendSchema = z.array(z.object({
+  date: z.string(), amount: z.number(),
+  payDate: z.string().default(''), declarationDate: z.string().default(''),
+}))
+
+const FinnhubSplitSchema = z.array(z.object({
+  date: z.string(), fromFactor: z.number(), toFactor: z.number(),
+}))
 
 export function createFinnhubProvider(
   apiKey: string,
@@ -202,6 +242,126 @@ export function createFinnhubProvider(
           transactionType: t.transactionCode,
           shares: t.share,
           value: t.share * t.transactionPrice,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchAnalystRatings: (symbol: string): Promise<AnalystRating[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/stock/recommendation`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubRecommendationSchema.parse(raw)
+        return data.map(r => ({
+          period: r.period,
+          buy: r.buy,
+          hold: r.hold,
+          sell: r.sell,
+          strongBuy: r.strongBuy,
+          strongSell: r.strongSell,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchPriceTarget: (symbol: string): Promise<PriceTarget> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/stock/price-target`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubPriceTargetSchema.parse(raw)
+        return {
+          symbol,
+          targetHigh: data.targetHigh,
+          targetLow: data.targetLow,
+          targetMean: data.targetMean,
+          targetMedian: data.targetMedian,
+          source: 'finnhub',
+        }
+      }),
+
+    fetchEpsEstimates: (symbol: string): Promise<EpsEstimate[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/stock/eps-estimate`, { searchParams: { symbol, freq: 'quarterly', token: apiKey } })
+          .json()
+        const data = FinnhubEpsEstimateSchema.parse(raw)
+        return data.data.map(e => ({
+          period: e.period,
+          epsAvg: e.epsAvg ?? 0,
+          epsHigh: e.epsHigh ?? 0,
+          epsLow: e.epsLow ?? 0,
+          numberAnalysts: e.numberAnalysts,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchEarnings: (symbol: string): Promise<EarningsResult[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/stock/earnings`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubEarningsSchema.parse(raw)
+        return data.map(e => ({
+          date: e.period,
+          epsActual: e.actual,
+          epsEstimate: e.estimate,
+          surprise: e.surprise,
+          surprisePercent: e.surprisePercent,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchEarningsCalendar: (from?: string, to?: string, _symbol?: string): Promise<EarningsEvent[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = { token: apiKey }
+        if (from) params.from = from
+        if (to) params.to = to
+        const raw = await ky
+          .get(`${baseUrl}/calendar/earnings`, { searchParams: params })
+          .json()
+        const data = FinnhubEarningsCalendarSchema.parse(raw)
+        return data.earningsCalendar.map(e => ({
+          symbol: e.symbol,
+          date: e.date,
+          epsEstimate: e.epsEstimate,
+          revenueEstimate: e.revenueEstimate,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchDividends: (symbol: string, from?: string, to?: string): Promise<DividendRecord[]> =>
+      limiter.schedule(async () => {
+        const fromDate = from ?? '2000-01-01'
+        const toDate = to ?? new Date().toISOString().slice(0, 10)
+        const raw = await ky
+          .get(`${baseUrl}/stock/dividend`, {
+            searchParams: { symbol, from: fromDate, to: toDate, token: apiKey },
+          })
+          .json()
+        const data = FinnhubDividendSchema.parse(raw)
+        return data.map(d => ({
+          exDate: d.date,
+          amount: d.amount,
+          paymentDate: d.payDate,
+          declarationDate: d.declarationDate,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchSplits: (symbol: string, from?: string, to?: string): Promise<SplitRecord[]> =>
+      limiter.schedule(async () => {
+        const fromDate = from ?? '2000-01-01'
+        const toDate = to ?? new Date().toISOString().slice(0, 10)
+        const raw = await ky
+          .get(`${baseUrl}/stock/split`, {
+            searchParams: { symbol, from: fromDate, to: toDate, token: apiKey },
+          })
+          .json()
+        const data = FinnhubSplitSchema.parse(raw)
+        return data.map(s => ({
+          date: s.date,
+          fromFactor: s.fromFactor,
+          toFactor: s.toFactor,
           source: 'finnhub',
         }))
       }),
