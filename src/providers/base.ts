@@ -98,6 +98,68 @@ export interface EconomicRelease {
   source: string
 }
 
+// === Batch 2: Analysis & Valuation types ===
+
+export interface AnalystRating {
+  period: string
+  buy: number
+  hold: number
+  sell: number
+  strongBuy: number
+  strongSell: number
+  source: string
+}
+
+export interface PriceTarget {
+  symbol: string
+  targetHigh: number
+  targetLow: number
+  targetMean: number
+  targetMedian: number
+  source: string
+}
+
+export interface EpsEstimate {
+  period: string
+  epsAvg: number
+  epsHigh: number
+  epsLow: number
+  numberAnalysts: number
+  source: string
+}
+
+export interface EarningsResult {
+  date: string
+  epsActual: number | null
+  epsEstimate: number | null
+  surprise: number | null
+  surprisePercent: number | null
+  source: string
+}
+
+export interface EarningsEvent {
+  symbol: string
+  date: string
+  epsEstimate: number | null
+  revenueEstimate: number | null
+  source: string
+}
+
+export interface DividendRecord {
+  exDate: string
+  amount: number
+  paymentDate?: string
+  declarationDate?: string
+  source: string
+}
+
+export interface SplitRecord {
+  date: string
+  fromFactor: number
+  toFactor: number
+  source: string
+}
+
 // === Capability interfaces ===
 
 export interface BaseProvider {
@@ -148,6 +210,28 @@ export interface EconomicDataCapability {
   fetchReleases?(limit?: number): Promise<EconomicRelease[]>
 }
 
+export interface AnalystRatingsCapability {
+  fetchAnalystRatings(symbol: string): Promise<AnalystRating[]>
+}
+export interface PriceTargetCapability {
+  fetchPriceTarget(symbol: string): Promise<PriceTarget>
+}
+export interface EpsEstimatesCapability {
+  fetchEpsEstimates(symbol: string): Promise<EpsEstimate[]>
+}
+export interface EarningsCapability {
+  fetchEarnings(symbol: string): Promise<EarningsResult[]>
+}
+export interface EarningsCalendarCapability {
+  fetchEarningsCalendar(from?: string, to?: string, symbol?: string): Promise<EarningsEvent[]>
+}
+export interface DividendsCapability {
+  fetchDividends(symbol: string, from?: string, to?: string): Promise<DividendRecord[]>
+}
+export interface SplitsCapability {
+  fetchSplits(symbol: string, from?: string, to?: string): Promise<SplitRecord[]>
+}
+
 // === Combined Provider type ===
 
 export type Provider = BaseProvider & Partial<
@@ -160,7 +244,14 @@ export type Provider = BaseProvider & Partial<
   CashFlowCapability &
   IncomeStatementCapability &
   InsiderTransactionsCapability &
-  EconomicDataCapability
+  EconomicDataCapability &
+  AnalystRatingsCapability &
+  PriceTargetCapability &
+  EpsEstimatesCapability &
+  EarningsCapability &
+  EarningsCalendarCapability &
+  DividendsCapability &
+  SplitsCapability
 >
 
 // === Type guards ===
@@ -206,4 +297,25 @@ export function hasCategories(p: Provider): boolean {
 }
 export function hasReleases(p: Provider): boolean {
   return typeof p.fetchReleases === 'function'
+}
+export function hasAnalystRatings(p: Provider): p is Provider & AnalystRatingsCapability {
+  return typeof p.fetchAnalystRatings === 'function'
+}
+export function hasPriceTarget(p: Provider): p is Provider & PriceTargetCapability {
+  return typeof p.fetchPriceTarget === 'function'
+}
+export function hasEpsEstimates(p: Provider): p is Provider & EpsEstimatesCapability {
+  return typeof p.fetchEpsEstimates === 'function'
+}
+export function hasEarnings(p: Provider): p is Provider & EarningsCapability {
+  return typeof p.fetchEarnings === 'function'
+}
+export function hasEarningsCalendar(p: Provider): p is Provider & EarningsCalendarCapability {
+  return typeof p.fetchEarningsCalendar === 'function'
+}
+export function hasDividends(p: Provider): p is Provider & DividendsCapability {
+  return typeof p.fetchDividends === 'function'
+}
+export function hasSplits(p: Provider): p is Provider & SplitsCapability {
+  return typeof p.fetchSplits === 'function'
 }
