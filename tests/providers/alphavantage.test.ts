@@ -578,3 +578,36 @@ describe('AlphaVantageProvider.fetchMarketMovers', () => {
     expect(result.source).toBe('alphavantage')
   })
 })
+
+describe('AlphaVantageProvider.fetchOptionsChain', () => {
+  it('returns parsed options contracts', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [
+          {
+            contractID: 'AAPL260417C00200000',
+            symbol: 'AAPL',
+            type: 'call',
+            strike: '200.00',
+            expiration: '2026-04-17',
+            last: '5.50',
+            bid: '5.40',
+            ask: '5.60',
+            volume: '1200',
+            open_interest: '8500',
+            implied_volatility: '0.32',
+          },
+        ],
+      }),
+    } as any)
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchOptionsChain!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].contractId).toBe('AAPL260417C00200000')
+    expect(result[0].type).toBe('call')
+    expect(result[0].strike).toBe(200)
+    expect(result[0].lastPrice).toBe(5.5)
+    expect(result[0].impliedVolatility).toBe(0.32)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})

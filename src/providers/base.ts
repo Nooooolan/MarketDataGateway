@@ -346,6 +346,67 @@ export interface MarketMoversCapability {
   fetchMarketMovers(): Promise<MarketMoversResult>
 }
 
+// === Batch 5: Specialized Extension types ===
+
+export interface OptionsContract {
+  contractId: string
+  symbol: string
+  type: 'call' | 'put'
+  strike: number
+  expiration: string
+  lastPrice: number
+  bid?: number
+  ask?: number
+  volume?: number
+  openInterest?: number
+  impliedVolatility?: number
+  source: string
+}
+
+export interface ESGScore {
+  symbol: string
+  totalScore: number
+  environmentScore?: number
+  socialScore?: number
+  governanceScore?: number
+  date?: string
+  source: string
+  [key: string]: unknown
+}
+
+export interface EntityStats {
+  symbol: string
+  sentimentAvg?: number
+  sentimentCount?: number
+  source: string
+  [key: string]: unknown
+}
+
+export interface GeoSeriesResult {
+  region: string
+  code: string
+  value: number
+  date: string
+  seriesId: string
+  source: string
+}
+
+export interface OptionsCapability {
+  fetchOptionsChain(symbol: string, expirationDate?: string): Promise<OptionsContract[]>
+}
+
+export interface ESGCapability {
+  fetchESGScores(symbol: string): Promise<ESGScore>
+}
+
+export interface EntityStatsCapability {
+  fetchEntityStats(symbol: string): Promise<EntityStats>
+}
+
+export interface GeoEconomicCapability {
+  fetchGeoSeries(seriesId: string, date?: string): Promise<GeoSeriesResult[]>
+}
+
 // === Combined Provider type ===
 
 export type Provider = BaseProvider & Partial<
@@ -377,7 +438,11 @@ export type Provider = BaseProvider & Partial<
   TechnicalIndicatorCapability &
   InstitutionalHoldingsCapability &
   SECFilingsCapability &
-  MarketMoversCapability
+  MarketMoversCapability &
+  OptionsCapability &
+  ESGCapability &
+  EntityStatsCapability &
+  GeoEconomicCapability
 >
 
 // === Type guards ===
@@ -457,3 +522,7 @@ export function hasTechnicalIndicator(p: Provider): p is Provider & TechnicalInd
 export function hasInstitutionalHolders(p: Provider): p is Provider & InstitutionalHoldingsCapability { return typeof p.fetchInstitutionalHolders === 'function' }
 export function hasSECFilings(p: Provider): p is Provider & SECFilingsCapability { return typeof p.fetchSECFilings === 'function' }
 export function hasMarketMovers(p: Provider): p is Provider & MarketMoversCapability { return typeof p.fetchMarketMovers === 'function' }
+export function hasOptionsChain(p: Provider): p is Provider & OptionsCapability { return typeof p.fetchOptionsChain === 'function' }
+export function hasESGScores(p: Provider): p is Provider & ESGCapability { return typeof p.fetchESGScores === 'function' }
+export function hasEntityStats(p: Provider): p is Provider & EntityStatsCapability { return typeof p.fetchEntityStats === 'function' }
+export function hasGeoSeries(p: Provider): p is Provider & GeoEconomicCapability { return typeof p.fetchGeoSeries === 'function' }

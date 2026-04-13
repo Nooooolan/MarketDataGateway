@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, EconomicSeriesResult, EconomicSeriesInfo, EconomicCategory, EconomicRelease } from './base.js'
+import type { Provider, EconomicSeriesResult, EconomicSeriesInfo, EconomicCategory, EconomicRelease, GeoSeriesResult } from './base.js'
 
 const FredSchema = z.object({
   observations: z.array(z.object({
@@ -30,6 +30,18 @@ const FredReleasesSchema = z.object({
     link: z.string().optional(), last_updated: z.string().optional(),
   })).default([]),
 })
+
+const GeoFredSchema = z.object({
+  meta: z.record(z.unknown()),
+  data: z.record(z.array(z.object({
+    region: z.string(),
+    code: z.string(),
+    value: z.string(),
+    series_id: z.string(),
+  }))),
+})
+
+const GEOFRED_BASE_URL = 'https://geofred.stlouisfed.org/api'
 
 export function createFredProvider(
   apiKey: string,
@@ -159,6 +171,33 @@ export function createFredProvider(
           lastUpdated: r.last_updated ?? '',
           source: 'fred',
         }))
+      }),
+
+    fetchGeoSeries: (seriesId: string, date?: string): Promise<GeoSeriesResult[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = {
+          series_id: seriesId,
+          api_key: apiKey,
+          file_type: 'json',
+        }
+        if (date !== undefined) params.date = date
+        const raw = await ky
+          .get(`${GEOFRED_BASE_URL}/data/`, { searchParams: params })
+          .json()
+        const parsed = GeoFredSchema.parse(raw)
+        const dateKeys = Object.keys(parsed.data).sort()
+        const targetDate = date ?? dateKeys[dateKeys.length - 1]
+        const entries = parsed.data[targetDate] ?? []
+        return entries
+          .filter(entry => entry.value !== '.')
+          .map(entry => ({
+            region: entry.region,
+            code: entry.code,
+            value: parseFloat(entry.value),
+            date: targetDate,
+            seriesId: entry.series_id,
+            source: 'fred',
+          }))
       }),
   }
 }

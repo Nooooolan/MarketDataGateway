@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, TechnicalIndicatorResult, MarketMoversResult } from './base.js'
+import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, TechnicalIndicatorResult, MarketMoversResult, OptionsContract } from './base.js'
 
 const GlobalQuoteSchema = z.object({
   'Global Quote': z.object({
@@ -135,6 +135,24 @@ const AVMarketMoversResponseSchema = z.object({
   top_gainers: z.array(AVMarketMoverItemSchema).default([]),
   top_losers: z.array(AVMarketMoverItemSchema).default([]),
   most_actively_traded: z.array(AVMarketMoverItemSchema).default([]),
+})
+
+const AVOptionsContractSchema = z.object({
+  contractID: z.string(),
+  symbol: z.string(),
+  type: z.string(),
+  strike: z.string(),
+  expiration: z.string(),
+  last: z.string(),
+  bid: z.string().optional(),
+  ask: z.string().optional(),
+  volume: z.string().optional(),
+  open_interest: z.string().optional(),
+  implied_volatility: z.string().optional(),
+})
+
+const AVOptionsChainResponseSchema = z.object({
+  data: z.array(AVOptionsContractSchema).default([]),
 })
 
 export function createAlphaVantageProvider(
@@ -665,6 +683,35 @@ export function createAlphaVantageProvider(
           mostActive: data.most_actively_traded.map(mapMover),
           source: 'alphavantage',
         }
+      }),
+
+    fetchOptionsChain: (symbol: string, expirationDate?: string): Promise<OptionsContract[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = {
+          function: 'HISTORICAL_OPTIONS',
+          symbol,
+          apikey: apiKey,
+        }
+        if (expirationDate) params.date = expirationDate
+
+        const raw = await ky
+          .get(`${baseUrl}/query`, { searchParams: params })
+          .json()
+        const data = AVOptionsChainResponseSchema.parse(raw)
+        return data.data.map(c => ({
+          contractId: c.contractID,
+          symbol: c.symbol,
+          type: c.type as 'call' | 'put',
+          strike: parseFloat(c.strike),
+          expiration: c.expiration,
+          lastPrice: parseFloat(c.last),
+          bid: c.bid != null ? parseFloat(c.bid) : undefined,
+          ask: c.ask != null ? parseFloat(c.ask) : undefined,
+          volume: c.volume != null ? parseFloat(c.volume) : undefined,
+          openInterest: c.open_interest != null ? parseFloat(c.open_interest) : undefined,
+          impliedVolatility: c.implied_volatility != null ? parseFloat(c.implied_volatility) : undefined,
+          source: 'alphavantage',
+        }))
       }),
   }
 }

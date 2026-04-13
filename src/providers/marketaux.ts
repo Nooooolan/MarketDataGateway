@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, NewsItem } from './base.js'
+import type { Provider, NewsItem, EntityStats } from './base.js'
 
 const MarketauxSchema = z.object({
   data: z.array(z.object({
@@ -9,6 +9,18 @@ const MarketauxSchema = z.object({
     url: z.string(),
     published_at: z.string(),
     description: z.string(),
+  })),
+})
+
+const EntityStatsSchema = z.object({
+  data: z.array(z.object({
+    key: z.string().optional(),
+    entity_name: z.string().optional(),
+    type: z.string().optional(),
+    statistics: z.object({
+      sentiment_avg: z.number().optional(),
+      total_documents: z.number().optional(),
+    }).catchall(z.unknown()),
   })),
 })
 
@@ -51,6 +63,23 @@ export function createMarketauxProvider(
           summary: item.description,
           source: 'marketaux',
         }))
+      }),
+
+    fetchEntityStats: (symbol: string): Promise<EntityStats> =>
+      limiter.schedule(async () => {
+        const raw = await ky.get(`${baseUrl}/entity/stats/intraday`, {
+          searchParams: { symbols: symbol, api_token: apiKey },
+        }).json()
+        const parsed = EntityStatsSchema.parse(raw)
+        const entry = parsed.data[0]
+        const { sentiment_avg, total_documents, ...rest } = entry.statistics
+        return {
+          symbol,
+          sentimentAvg: sentiment_avg,
+          sentimentCount: total_documents,
+          ...rest,
+          source: 'marketaux',
+        }
       }),
   }
 }

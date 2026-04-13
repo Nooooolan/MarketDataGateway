@@ -611,3 +611,106 @@ describe('GET /v1/provider/:source/market-movers', () => {
     expect(res.status).toBe(400)
   })
 })
+
+describe('GET /v1/provider/:source/options-chain/:symbol', () => {
+  const optionsProvider: Provider = {
+    name: 'testprov',
+    fetchOptionsChain: async (symbol) => [
+      { contractId: 'AAPL260417C00200000', symbol, type: 'call' as const, strike: 200, expiration: '2026-04-17', lastPrice: 5.5, source: 'testprov' },
+    ],
+  }
+
+  it('returns 200 with options data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([optionsProvider]))
+    const res = await app.request('/v1/provider/testprov/options-chain/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as Array<{ contractId: string }>
+    expect(body[0].contractId).toBe('AAPL260417C00200000')
+  })
+
+  it('returns 400 when provider does not support options', async () => {
+    const bare: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([bare]))
+    const res = await app.request('/v1/provider/bare/options-chain/AAPL')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/esg/:symbol', () => {
+  const esgProvider: Provider = {
+    name: 'testprov',
+    fetchESGScores: async (symbol) => ({
+      symbol, totalScore: 72.5, environmentScore: 68, socialScore: 75, governanceScore: 74.5, source: 'testprov',
+    }),
+  }
+
+  it('returns 200 with ESG data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([esgProvider]))
+    const res = await app.request('/v1/provider/testprov/esg/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as { totalScore: number }
+    expect(body.totalScore).toBe(72.5)
+  })
+
+  it('returns 400 when provider does not support ESG', async () => {
+    const bare: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([bare]))
+    const res = await app.request('/v1/provider/bare/esg/AAPL')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/entity-stats/:symbol', () => {
+  const entityProvider: Provider = {
+    name: 'testprov',
+    fetchEntityStats: async (symbol) => ({
+      symbol, sentimentAvg: 0.65, sentimentCount: 150, source: 'testprov',
+    }),
+  }
+
+  it('returns 200 with entity stats', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([entityProvider]))
+    const res = await app.request('/v1/provider/testprov/entity-stats/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as { sentimentAvg: number }
+    expect(body.sentimentAvg).toBe(0.65)
+  })
+
+  it('returns 400 when provider does not support entity stats', async () => {
+    const bare: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([bare]))
+    const res = await app.request('/v1/provider/bare/entity-stats/AAPL')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/fred/geo-series/:seriesId', () => {
+  const geoFredProvider: Provider = {
+    name: 'fred',
+    fetchGeoSeries: async (seriesId) => [
+      { region: 'Alabama', code: '01', value: 3.2, date: '2026-01-01', seriesId, source: 'fred' },
+    ],
+  }
+
+  it('returns 200 with geo series data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([geoFredProvider]))
+    const res = await app.request('/v1/provider/fred/geo-series/UNRATE')
+    expect(res.status).toBe(200)
+    const body = await res.json() as Array<{ region: string }>
+    expect(body[0].region).toBe('Alabama')
+  })
+
+  it('returns 404 when FRED provider not enabled', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([]))
+    const res = await app.request('/v1/provider/fred/geo-series/UNRATE')
+    expect(res.status).toBe(404)
+  })
+})

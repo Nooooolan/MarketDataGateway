@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling, ESGScore } from './base.js'
 
 const FinnhubQuoteSchema = z.object({
   c: z.number(),
@@ -117,6 +117,21 @@ const FinnhubFilingsSchema = z.array(z.object({
   acceptedDate: z.string().optional(),
   reportUrl: z.string(),
 }))
+
+const FinnhubESGSchema = z.object({
+  symbol: z.string().optional(),
+  totalESGScore: z.number().optional(),
+  environmentScore: z.number().optional(),
+  socialScore: z.number().optional(),
+  governanceScore: z.number().optional(),
+  data: z.array(z.object({
+    totalESGScore: z.number().optional(),
+    environmentScore: z.number().optional(),
+    socialScore: z.number().optional(),
+    governanceScore: z.number().optional(),
+    date: z.string().optional(),
+  })).optional(),
+})
 
 export function createFinnhubProvider(
   apiKey: string,
@@ -561,6 +576,25 @@ export function createFinnhubProvider(
           url: f.reportUrl,
           source: 'finnhub',
         }))
+      }),
+
+    fetchESGScores: (symbol: string): Promise<ESGScore> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/stock/esg`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubESGSchema.parse(raw)
+        // Use top-level scores if available, otherwise fall back to the most recent entry in data[]
+        const recent = data.data?.[0]
+        return {
+          symbol,
+          totalScore: data.totalESGScore ?? recent?.totalESGScore ?? 0,
+          environmentScore: data.environmentScore ?? recent?.environmentScore,
+          socialScore: data.socialScore ?? recent?.socialScore,
+          governanceScore: data.governanceScore ?? recent?.governanceScore,
+          date: recent?.date,
+          source: 'finnhub',
+        }
       }),
   }
 }

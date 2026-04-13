@@ -604,3 +604,27 @@ describe('FmpProvider.fetchMarketMovers', () => {
     expect(result.source).toBe('fmp')
   })
 })
+
+describe('FmpProvider.fetchESGScores', () => {
+  it('returns parsed ESG scores from v4 endpoint', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        {
+          symbol: 'AAPL',
+          date: '2026-01-01',
+          environmentScore: 68.0,
+          socialScore: 75.0,
+          governanceScore: 74.5,
+          ESGScore: 72.5,
+        },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchESGScores!('AAPL')
+    expect(result.symbol).toBe('AAPL')
+    expect(result.totalScore).toBe(72.5)
+    expect(result.environmentScore).toBe(68)
+    expect(result.date).toBe('2026-01-01')
+    expect(result.source).toBe('fmp')
+  })
+})

@@ -99,3 +99,31 @@ describe('MarketauxProvider', () => {
     expect(provider.fetchQuote).toBeUndefined()
   })
 })
+
+describe('MarketauxProvider.fetchEntityStats', () => {
+  it('returns parsed entity stats', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [
+          {
+            key: 'AAPL',
+            entity_name: 'Apple Inc.',
+            type: 'equity',
+            statistics: {
+              sentiment_avg: 0.65,
+              total_documents: 150,
+              positive_documents: 90,
+              negative_documents: 30,
+            },
+          },
+        ],
+      }),
+    } as any)
+    const provider = createMarketauxProvider('test-key', 'https://api.marketaux.com/v1', { rateLimitMinTime: 0 })
+    const result = await provider.fetchEntityStats!('AAPL')
+    expect(result.symbol).toBe('AAPL')
+    expect(result.sentimentAvg).toBe(0.65)
+    expect(result.sentimentCount).toBe(150)
+    expect(result.source).toBe('marketaux')
+  })
+})

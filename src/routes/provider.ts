@@ -457,5 +457,45 @@ export function createProviderRouter(providers: Provider[]) {
     catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
   })
 
+  app.get('/:source/options-chain/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const expirationDate = c.req.query('expiration')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchOptionsChain) return c.json({ error: `Provider '${source}' does not support fetchOptionsChain` }, 400)
+    try { return c.json(await provider.fetchOptionsChain(symbol, expirationDate)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/esg/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchESGScores) return c.json({ error: `Provider '${source}' does not support fetchESGScores` }, 400)
+    try { return c.json(await provider.fetchESGScores(symbol)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/entity-stats/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchEntityStats) return c.json({ error: `Provider '${source}' does not support fetchEntityStats` }, 400)
+    try { return c.json(await provider.fetchEntityStats(symbol)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/fred/geo-series/:seriesId', async c => {
+    const provider = registry.get('fred')
+    if (!provider?.fetchGeoSeries) return c.json({ error: 'FRED provider not enabled or does not support geo series' }, 404)
+    const seriesId = c.req.param('seriesId')
+    const date = c.req.query('date')
+    try { return c.json(await provider.fetchGeoSeries(seriesId, date)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
   return app
 }

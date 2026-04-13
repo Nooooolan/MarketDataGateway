@@ -564,3 +564,24 @@ describe('FinnhubProvider.fetchSECFilings', () => {
     expect(result[0].source).toBe('finnhub')
   })
 })
+
+describe('FinnhubProvider.fetchESGScores', () => {
+  it('returns parsed ESG scores', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        symbol: 'AAPL',
+        totalESGScore: 72.5,
+        environmentScore: 68.0,
+        socialScore: 75.0,
+        governanceScore: 74.5,
+      }),
+    } as any)
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', { rateLimitMinTime: 0 })
+    const result = await provider.fetchESGScores!('AAPL')
+    expect(result.symbol).toBe('AAPL')
+    expect(result.totalScore).toBe(72.5)
+    expect(result.environmentScore).toBe(68)
+    expect(result.socialScore).toBe(75)
+    expect(result.source).toBe('finnhub')
+  })
+})

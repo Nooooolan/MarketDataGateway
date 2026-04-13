@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling, MarketMover, MarketMoversResult } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling, MarketMover, MarketMoversResult, ESGScore } from './base.js'
 
 const FmpQuoteSchema = z.array(z.object({
   symbol: z.string(),
@@ -98,6 +98,15 @@ const FmpMarketMoverSchema = z.array(z.object({
   change: z.number(),
   changesPercentage: z.number(),
   volume: z.number().optional(),
+}))
+
+const FmpESGSchema = z.array(z.object({
+  symbol: z.string(),
+  date: z.string().optional(),
+  environmentScore: z.number().optional(),
+  socialScore: z.number().optional(),
+  governanceScore: z.number().optional(),
+  ESGScore: z.number().optional(),
 }))
 
 export function createFmpProvider(
@@ -623,6 +632,29 @@ export function createFmpProvider(
         const losers = FmpMarketMoverSchema.parse(losersRaw).map(mapMover)
         const mostActive = FmpMarketMoverSchema.parse(activesRaw).map(mapMover)
         return { gainers, losers, mostActive, source: 'fmp' }
+      }),
+
+    fetchESGScores: (symbol: string): Promise<ESGScore> =>
+      limiter.schedule(async () => {
+        // FMP ESG endpoint is on v4; derive the v4 base URL from the v3 baseUrl
+        const v4BaseUrl = baseUrl.replace('/v3', '/v4')
+        const raw = await ky
+          .get(`${v4BaseUrl}/esg-environmental-social-governance-data`, {
+            searchParams: { symbol, apikey: apiKey },
+          })
+          .json()
+        const items = FmpESGSchema.parse(raw)
+        const item = items[0]
+        if (!item) throw new Error(`FMP returned no ESG data for symbol: ${symbol}`)
+        return {
+          symbol: item.symbol,
+          totalScore: item.ESGScore ?? 0,
+          environmentScore: item.environmentScore,
+          socialScore: item.socialScore,
+          governanceScore: item.governanceScore,
+          date: item.date,
+          source: 'fmp',
+        }
       }),
   }
 }
