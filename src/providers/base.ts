@@ -288,6 +288,64 @@ export interface CommodityOHLCVCapability { fetchCommodityOHLCV(symbol: string, 
 export interface ETFProfileCapability { fetchETFProfile(symbol: string): Promise<ETFProfile> }
 export interface ETFHoldingsCapability { fetchETFHoldings(symbol: string): Promise<ETFHolding[]> }
 
+// === Batch 4: Advanced Data types ===
+
+export interface TechnicalIndicatorResult {
+  date: string
+  value: number
+  source: string
+}
+
+export interface InstitutionalHolder {
+  holder: string
+  shares: number
+  dateReported: string
+  change?: number
+  value?: number
+  source: string
+}
+
+export interface SECFiling {
+  form: string
+  filedDate: string
+  acceptedDate?: string
+  url: string
+  source: string
+}
+
+export interface MarketMover {
+  symbol: string
+  name?: string
+  price: number
+  change: number
+  changePercent: number
+  volume?: number
+  source: string
+}
+
+export interface MarketMoversResult {
+  gainers: MarketMover[]
+  losers: MarketMover[]
+  mostActive: MarketMover[]
+  source: string
+}
+
+export interface TechnicalIndicatorCapability {
+  fetchTechnicalIndicator(symbol: string, indicator: string, timePeriod?: number, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]>
+}
+
+export interface InstitutionalHoldingsCapability {
+  fetchInstitutionalHolders(symbol: string): Promise<InstitutionalHolder[]>
+}
+
+export interface SECFilingsCapability {
+  fetchSECFilings(symbol: string, form?: string, limit?: number): Promise<SECFiling[]>
+}
+
+export interface MarketMoversCapability {
+  fetchMarketMovers(): Promise<MarketMoversResult>
+}
+
 // === Combined Provider type ===
 
 export type Provider = BaseProvider & Partial<
@@ -315,7 +373,11 @@ export type Provider = BaseProvider & Partial<
   CommodityQuoteCapability &
   CommodityOHLCVCapability &
   ETFProfileCapability &
-  ETFHoldingsCapability
+  ETFHoldingsCapability &
+  TechnicalIndicatorCapability &
+  InstitutionalHoldingsCapability &
+  SECFilingsCapability &
+  MarketMoversCapability
 >
 
 // === Type guards ===
@@ -391,3 +453,7 @@ export function hasCommodityQuote(p: Provider): p is Provider & CommodityQuoteCa
 export function hasCommodityOHLCV(p: Provider): p is Provider & CommodityOHLCVCapability { return typeof p.fetchCommodityOHLCV === 'function' }
 export function hasETFProfile(p: Provider): p is Provider & ETFProfileCapability { return typeof p.fetchETFProfile === 'function' }
 export function hasETFHoldings(p: Provider): p is Provider & ETFHoldingsCapability { return typeof p.fetchETFHoldings === 'function' }
+export function hasTechnicalIndicator(p: Provider): p is Provider & TechnicalIndicatorCapability { return typeof p.fetchTechnicalIndicator === 'function' }
+export function hasInstitutionalHolders(p: Provider): p is Provider & InstitutionalHoldingsCapability { return typeof p.fetchInstitutionalHolders === 'function' }
+export function hasSECFilings(p: Provider): p is Provider & SECFilingsCapability { return typeof p.fetchSECFilings === 'function' }
+export function hasMarketMovers(p: Provider): p is Provider & MarketMoversCapability { return typeof p.fetchMarketMovers === 'function' }

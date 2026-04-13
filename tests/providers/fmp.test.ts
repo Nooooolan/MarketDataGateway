@@ -532,3 +532,75 @@ describe('FmpProvider', () => {
     expect(result[0].source).toBe('fmp')
   })
 })
+
+describe('FmpProvider.fetchTechnicalIndicator', () => {
+  it('returns parsed SMA indicator results', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2026-04-10', sma: 181.3 },
+        { date: '2026-04-11', sma: 182.5 },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchTechnicalIndicator!('AAPL', 'sma', 20)
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-10')
+    expect(result[0].value).toBe(181.3)
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchInstitutionalHolders', () => {
+  it('returns parsed holders', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { holder: 'Vanguard Group', shares: 1200000, dateReported: '2026-03-31', change: 50000, value: 219000000 },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchInstitutionalHolders!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].holder).toBe('Vanguard Group')
+    expect(result[0].shares).toBe(1200000)
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchSECFilings', () => {
+  it('returns parsed filings', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { type: '10-K', fillingDate: '2026-02-01', acceptedDate: '2026-02-02', link: 'https://sec.gov/filing/1' },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchSECFilings!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].form).toBe('10-K')
+    expect(result[0].filedDate).toBe('2026-02-01')
+    expect(result[0].url).toBe('https://sec.gov/filing/1')
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchMarketMovers', () => {
+  it('returns gainers, losers, and most active', async () => {
+    vi.mocked(ky.get)
+      .mockReturnValueOnce({ json: vi.fn().mockResolvedValue([
+        { symbol: 'AAPL', name: 'Apple', price: 182.5, change: 5, changesPercentage: 2.82 },
+      ]) } as any)
+      .mockReturnValueOnce({ json: vi.fn().mockResolvedValue([
+        { symbol: 'TSLA', name: 'Tesla', price: 150, change: -3, changesPercentage: -1.96 },
+      ]) } as any)
+      .mockReturnValueOnce({ json: vi.fn().mockResolvedValue([
+        { symbol: 'NVDA', name: 'Nvidia', price: 800, change: 10, changesPercentage: 1.27, volume: 2000000 },
+      ]) } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchMarketMovers!()
+    expect(result.gainers).toHaveLength(1)
+    expect(result.gainers[0].symbol).toBe('AAPL')
+    expect(result.losers[0].symbol).toBe('TSLA')
+    expect(result.mostActive[0].symbol).toBe('NVDA')
+    expect(result.source).toBe('fmp')
+  })
+})

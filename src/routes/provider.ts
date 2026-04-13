@@ -411,5 +411,51 @@ export function createProviderRouter(providers: Provider[]) {
     }
   })
 
+  app.get('/:source/technical-indicator/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const indicator = c.req.query('indicator')
+    if (!indicator) return c.json({ error: 'indicator query parameter is required' }, 400)
+    const timePeriod = Number(c.req.query('timePeriod')) || 20
+    const startDate = c.req.query('start')
+    const endDate = c.req.query('end')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchTechnicalIndicator) return c.json({ error: `Provider '${source}' does not support fetchTechnicalIndicator` }, 400)
+    try { return c.json(await provider.fetchTechnicalIndicator(symbol, indicator, timePeriod, startDate, endDate)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/institutional-holders/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchInstitutionalHolders) return c.json({ error: `Provider '${source}' does not support fetchInstitutionalHolders` }, 400)
+    try { return c.json(await provider.fetchInstitutionalHolders(symbol)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/sec-filings/:symbol', async c => {
+    const source = c.req.param('source')
+    const symbol = c.req.param('symbol')
+    const form = c.req.query('form')
+    const limit = Math.max(1, Number(c.req.query('limit')) || 20)
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchSECFilings) return c.json({ error: `Provider '${source}' does not support fetchSECFilings` }, 400)
+    try { return c.json(await provider.fetchSECFilings(symbol, form, limit)) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
+  app.get('/:source/market-movers', async c => {
+    const source = c.req.param('source')
+    const provider = registry.get(source)
+    if (!provider) return c.json({ error: `Provider '${source}' not found or not enabled` }, 404)
+    if (!provider.fetchMarketMovers) return c.json({ error: `Provider '${source}' does not support fetchMarketMovers` }, 400)
+    try { return c.json(await provider.fetchMarketMovers()) }
+    catch (err) { const { status, message } = errorResponse(err); return c.json({ error: message }, status as 400|401|403|404|429|500|504) }
+  })
+
   return app
 }

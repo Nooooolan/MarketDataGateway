@@ -512,3 +512,55 @@ describe('FinnhubProvider', () => {
     expect(result[0].source).toBe('finnhub')
   })
 })
+
+describe('FinnhubProvider.fetchTechnicalIndicator', () => {
+  it('returns parsed indicator results', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        s: 'ok',
+        t: [1712793600, 1712880000],
+        sma: [181.3, 182.5],
+      }),
+    } as any)
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', { rateLimitMinTime: 0 })
+    const result = await provider.fetchTechnicalIndicator!('AAPL', 'sma', 20)
+    expect(result).toHaveLength(2)
+    expect(result[0].value).toBe(181.3)
+    expect(result[1].value).toBe(182.5)
+    expect(result[0].source).toBe('finnhub')
+  })
+})
+
+describe('FinnhubProvider.fetchInstitutionalHolders', () => {
+  it('returns parsed holders', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        data: [{ name: 'Vanguard Group', share: 1200000, change: 50000, filingDate: '2026-03-31', value: 219000000 }],
+      }),
+    } as any)
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', { rateLimitMinTime: 0 })
+    const result = await provider.fetchInstitutionalHolders!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].holder).toBe('Vanguard Group')
+    expect(result[0].shares).toBe(1200000)
+    expect(result[0].dateReported).toBe('2026-03-31')
+    expect(result[0].source).toBe('finnhub')
+  })
+})
+
+describe('FinnhubProvider.fetchSECFilings', () => {
+  it('returns parsed filings', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { form: '10-K', filedDate: '2026-02-01', acceptedDate: '2026-02-02', reportUrl: 'https://sec.gov/filing/1' },
+      ]),
+    } as any)
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', { rateLimitMinTime: 0 })
+    const result = await provider.fetchSECFilings!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].form).toBe('10-K')
+    expect(result[0].filedDate).toBe('2026-02-01')
+    expect(result[0].url).toBe('https://sec.gov/filing/1')
+    expect(result[0].source).toBe('finnhub')
+  })
+})

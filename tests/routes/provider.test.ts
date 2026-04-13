@@ -497,3 +497,117 @@ describe('GET /v1/provider/:source/etf-holdings/:symbol', () => {
     expect(body[0].weight).toBe(7.2)
   })
 })
+
+describe('GET /v1/provider/:source/technical-indicator/:symbol', () => {
+  const indicatorProvider: Provider = {
+    name: 'testprov',
+    fetchTechnicalIndicator: async (symbol, indicator, timePeriod) => [
+      { date: '2026-04-11', value: 182.5, source: 'testprov' },
+    ],
+  }
+
+  it('returns 200 with indicator data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([indicatorProvider]))
+    const res = await app.request('/v1/provider/testprov/technical-indicator/AAPL?indicator=sma&timePeriod=20')
+    expect(res.status).toBe(200)
+    const body = await res.json() as Array<{ value: number }>
+    expect(body[0].value).toBe(182.5)
+  })
+
+  it('returns 400 when indicator param is missing', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([indicatorProvider]))
+    const res = await app.request('/v1/provider/testprov/technical-indicator/AAPL')
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when provider does not support technical indicators', async () => {
+    const noIndicator: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([noIndicator]))
+    const res = await app.request('/v1/provider/bare/technical-indicator/AAPL?indicator=sma')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/institutional-holders/:symbol', () => {
+  const holderProvider: Provider = {
+    name: 'testprov',
+    fetchInstitutionalHolders: async (symbol) => [
+      { holder: 'Vanguard', shares: 1200000, dateReported: '2026-03-31', source: 'testprov' },
+    ],
+  }
+
+  it('returns 200 with holders data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([holderProvider]))
+    const res = await app.request('/v1/provider/testprov/institutional-holders/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as Array<{ holder: string }>
+    expect(body[0].holder).toBe('Vanguard')
+  })
+
+  it('returns 400 when provider does not support institutional holders', async () => {
+    const bare: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([bare]))
+    const res = await app.request('/v1/provider/bare/institutional-holders/AAPL')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/sec-filings/:symbol', () => {
+  const filingsProvider: Provider = {
+    name: 'testprov',
+    fetchSECFilings: async (symbol, form, limit) => [
+      { form: '10-K', filedDate: '2026-02-01', url: 'https://sec.gov/1', source: 'testprov' },
+    ],
+  }
+
+  it('returns 200 with filings data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([filingsProvider]))
+    const res = await app.request('/v1/provider/testprov/sec-filings/AAPL')
+    expect(res.status).toBe(200)
+    const body = await res.json() as Array<{ form: string }>
+    expect(body[0].form).toBe('10-K')
+  })
+
+  it('returns 400 when provider does not support SEC filings', async () => {
+    const bare: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([bare]))
+    const res = await app.request('/v1/provider/bare/sec-filings/AAPL')
+    expect(res.status).toBe(400)
+  })
+})
+
+describe('GET /v1/provider/:source/market-movers', () => {
+  const moversProvider: Provider = {
+    name: 'testprov',
+    fetchMarketMovers: async () => ({
+      gainers: [{ symbol: 'AAPL', price: 182.5, change: 5, changePercent: 2.82, source: 'testprov' }],
+      losers: [{ symbol: 'TSLA', price: 150, change: -3, changePercent: -1.96, source: 'testprov' }],
+      mostActive: [],
+      source: 'testprov',
+    }),
+  }
+
+  it('returns 200 with market movers data', async () => {
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([moversProvider]))
+    const res = await app.request('/v1/provider/testprov/market-movers')
+    expect(res.status).toBe(200)
+    const body = await res.json() as { gainers: Array<{ symbol: string }> }
+    expect(body.gainers[0].symbol).toBe('AAPL')
+  })
+
+  it('returns 400 when provider does not support market movers', async () => {
+    const bare: Provider = { name: 'bare' }
+    const app = new Hono()
+    app.route('/v1/provider', createProviderRouter([bare]))
+    const res = await app.request('/v1/provider/bare/market-movers')
+    expect(res.status).toBe(400)
+  })
+})

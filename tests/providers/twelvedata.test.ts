@@ -571,3 +571,42 @@ describe('TwelveDataProvider', () => {
     expect(result[0].source).toBe('twelvedata')
   })
 })
+
+describe('TwelveDataProvider.fetchTechnicalIndicator', () => {
+  it('returns parsed SMA indicator results', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        values: [
+          { datetime: '2026-04-11', sma: '182.50' },
+          { datetime: '2026-04-10', sma: '181.30' },
+        ],
+      }),
+    } as any)
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', { rateLimitMinTime: 0 })
+    const result = await provider.fetchTechnicalIndicator!('AAPL', 'sma', 20)
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-10')
+    expect(result[1].date).toBe('2026-04-11')
+    expect(result[0].value).toBe(181.3)
+    expect(result[0].source).toBe('twelvedata')
+  })
+})
+
+describe('TwelveDataProvider.fetchInstitutionalHolders', () => {
+  it('returns parsed holders', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        institutional_holders: [
+          { entity_name: 'Vanguard Group', shares: 1200000, date_reported: '2026-03-31', change: 50000, value: 219000000 },
+        ],
+      }),
+    } as any)
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', { rateLimitMinTime: 0 })
+    const result = await provider.fetchInstitutionalHolders!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].holder).toBe('Vanguard Group')
+    expect(result[0].shares).toBe(1200000)
+    expect(result[0].dateReported).toBe('2026-03-31')
+    expect(result[0].source).toBe('twelvedata')
+  })
+})

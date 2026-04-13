@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling } from './base.js'
 
 const FinnhubQuoteSchema = z.object({
   c: z.number(),
@@ -96,6 +96,27 @@ const FinnhubETFHoldingsSchema = z.object({
     percent: z.number(), share: z.number().default(0),
   })).default([]),
 })
+
+const FinnhubIndicatorSchema = z.object({
+  t: z.array(z.number()).default([]),
+}).passthrough()
+
+const FinnhubInstitutionalSchema = z.object({
+  data: z.array(z.object({
+    name: z.string(),
+    share: z.number(),
+    change: z.number().default(0),
+    filingDate: z.string(),
+    value: z.number().default(0),
+  })).default([]),
+})
+
+const FinnhubFilingsSchema = z.array(z.object({
+  form: z.string(),
+  filedDate: z.string(),
+  acceptedDate: z.string().optional(),
+  reportUrl: z.string(),
+}))
 
 export function createFinnhubProvider(
   apiKey: string,
@@ -470,6 +491,74 @@ export function createFinnhubProvider(
           name: h.name,
           weight: h.percent,
           shares: h.share,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchTechnicalIndicator: (symbol: string, indicator: string, timePeriod = 20, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]> =>
+      limiter.schedule(async () => {
+        const now = Math.floor(Date.now() / 1000)
+        const from = startDate ? Math.floor(new Date(startDate).getTime() / 1000) : now - 365 * 86400
+        const to = endDate ? Math.floor(new Date(endDate).getTime() / 1000) + 86400 : now
+        const raw = await ky
+          .get(`${baseUrl}/indicator`, {
+            searchParams: {
+              symbol,
+              resolution: 'D',
+              from,
+              to,
+              indicator,
+              indicatorFields: JSON.stringify({ timeperiod: timePeriod }),
+              token: apiKey,
+            },
+          })
+          .json()
+        const data = FinnhubIndicatorSchema.parse(raw)
+        const key = indicator.toLowerCase()
+        const values = (data as Record<string, unknown>)[key] as number[] | undefined
+        if (!values) return []
+        const results: TechnicalIndicatorResult[] = []
+        for (let i = 0; i < data.t.length; i++) {
+          if (values[i] != null) {
+            results.push({
+              date: new Date(data.t[i] * 1000).toISOString().slice(0, 10),
+              value: values[i],
+              source: 'finnhub',
+            })
+          }
+        }
+        return results
+      }),
+
+    fetchInstitutionalHolders: (symbol: string): Promise<InstitutionalHolder[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/institutional-ownership`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubInstitutionalSchema.parse(raw)
+        return data.data.map(h => ({
+          holder: h.name,
+          shares: h.share,
+          dateReported: h.filingDate,
+          change: h.change,
+          value: h.value,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchSECFilings: (symbol: string, form?: string, limit = 20): Promise<SECFiling[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol, token: apiKey }
+        if (form) params.form = form
+        const raw = await ky
+          .get(`${baseUrl}/stock/filings`, { searchParams: params })
+          .json()
+        const data = FinnhubFilingsSchema.parse(raw)
+        return data.slice(0, limit).map(f => ({
+          form: f.form,
+          filedDate: f.filedDate,
+          acceptedDate: f.acceptedDate,
+          url: f.reportUrl,
           source: 'finnhub',
         }))
       }),

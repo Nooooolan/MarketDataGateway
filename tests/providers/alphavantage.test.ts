@@ -538,3 +538,43 @@ describe('AlphaVantageProvider.fetchETFProfile', () => {
     expect(result.source).toBe('alphavantage')
   })
 })
+
+describe('AlphaVantageProvider.fetchTechnicalIndicator', () => {
+  it('returns parsed SMA indicator results', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        'Technical Analysis: SMA': {
+          '2026-04-11': { 'SMA': '182.50' },
+          '2026-04-10': { 'SMA': '181.30' },
+        },
+      }),
+    } as any)
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchTechnicalIndicator!('AAPL', 'SMA', 20)
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-10')
+    expect(result[0].value).toBe(181.3)
+    expect(result[1].value).toBe(182.5)
+    expect(result[0].source).toBe('alphavantage')
+  })
+})
+
+describe('AlphaVantageProvider.fetchMarketMovers', () => {
+  it('returns gainers, losers, and most active', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        top_gainers: [{ ticker: 'AAPL', price: '182.50', change_amount: '5.00', change_percentage: '2.82%', volume: '1000000' }],
+        top_losers: [{ ticker: 'TSLA', price: '150.00', change_amount: '-3.00', change_percentage: '-1.96%', volume: '500000' }],
+        most_actively_traded: [{ ticker: 'NVDA', price: '800.00', change_amount: '10.00', change_percentage: '1.27%', volume: '2000000' }],
+      }),
+    } as any)
+    const provider = createAlphaVantageProvider('test-key', 'https://www.alphavantage.co', { rateLimitMinTime: 0 })
+    const result = await provider.fetchMarketMovers!()
+    expect(result.gainers).toHaveLength(1)
+    expect(result.gainers[0].symbol).toBe('AAPL')
+    expect(result.gainers[0].changePercent).toBeCloseTo(2.82)
+    expect(result.losers[0].symbol).toBe('TSLA')
+    expect(result.mostActive[0].symbol).toBe('NVDA')
+    expect(result.source).toBe('alphavantage')
+  })
+})

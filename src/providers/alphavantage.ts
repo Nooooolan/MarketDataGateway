@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile } from './base.js'
+import type { Provider, QuoteResult, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, NewsItem, StatementFrequency, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, TechnicalIndicatorResult, MarketMoversResult } from './base.js'
 
 const GlobalQuoteSchema = z.object({
   'Global Quote': z.object({
@@ -120,6 +120,22 @@ const AVCommoditySchema = z.object({
 })
 
 const AVETFProfileSchema = z.record(z.string(), z.any())
+
+const AVTechnicalIndicatorResponseSchema = z.record(z.string(), z.any())
+
+const AVMarketMoverItemSchema = z.object({
+  ticker: z.string(),
+  price: z.string(),
+  change_amount: z.string(),
+  change_percentage: z.string(),
+  volume: z.string(),
+})
+
+const AVMarketMoversResponseSchema = z.object({
+  top_gainers: z.array(AVMarketMoverItemSchema).default([]),
+  top_losers: z.array(AVMarketMoverItemSchema).default([]),
+  most_actively_traded: z.array(AVMarketMoverItemSchema).default([]),
+})
 
 export function createAlphaVantageProvider(
   apiKey: string,
@@ -590,6 +606,64 @@ export function createAlphaVantageProvider(
           ...Object.fromEntries(
             Object.entries(data).filter(([k]) => !['symbol', 'name', 'expense_ratio', 'net_assets', 'holdings_count'].includes(k))
           ),
+        }
+      }),
+
+    fetchTechnicalIndicator: (symbol: string, indicator: string, timePeriod = 20, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: {
+              function: indicator,
+              symbol,
+              interval: 'daily',
+              time_period: String(timePeriod),
+              series_type: 'close',
+              apikey: apiKey,
+            },
+          })
+          .json()
+        const data = AVTechnicalIndicatorResponseSchema.parse(raw)
+        const analysisKey = `Technical Analysis: ${indicator}`
+        const series = (data[analysisKey] ?? {}) as Record<string, Record<string, string>>
+        return Object.entries(series)
+          .filter(([date]) => {
+            if (startDate && date < startDate) return false
+            if (endDate && date > endDate) return false
+            return true
+          })
+          .map(([date, entry]) => {
+            const val = entry[indicator] ?? Object.values(entry)[0]
+            return {
+              date,
+              value: parseFloat(val ?? '0') || 0,
+              source: 'alphavantage',
+            }
+          })
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchMarketMovers: (): Promise<MarketMoversResult> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/query`, {
+            searchParams: { function: 'TOP_GAINERS_LOSERS', apikey: apiKey },
+          })
+          .json()
+        const data = AVMarketMoversResponseSchema.parse(raw)
+        const mapMover = (item: z.infer<typeof AVMarketMoverItemSchema>) => ({
+          symbol: item.ticker,
+          price: parseFloat(item.price),
+          change: parseFloat(item.change_amount),
+          changePercent: parseFloat(item.change_percentage.replace('%', '')),
+          volume: parseFloat(item.volume) || undefined,
+          source: 'alphavantage',
+        })
+        return {
+          gainers: data.top_gainers.map(mapMover),
+          losers: data.top_losers.map(mapMover),
+          mostActive: data.most_actively_traded.map(mapMover),
+          source: 'alphavantage',
         }
       }),
   }

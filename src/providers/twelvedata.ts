@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder } from './base.js'
 
 const TwelveDataQuoteSchema = z.object({
   symbol: z.string(),
@@ -96,6 +96,20 @@ const TwelveDataETFCompositionSchema = z.object({
   composition: z.array(z.object({
     symbol: z.string(), name: z.string().default(''),
     weight: z.number().default(0), shares: z.number().default(0),
+  })).default([]),
+})
+
+const TwelveDataTechnicalIndicatorSchema = z.object({
+  values: z.array(z.object({ datetime: z.string() }).passthrough()).default([]),
+})
+
+const TwelveDataInstitutionalHoldersSchema = z.object({
+  institutional_holders: z.array(z.object({
+    entity_name: z.string(),
+    shares: z.number().default(0),
+    date_reported: z.string(),
+    change: z.number().optional(),
+    value: z.number().optional(),
   })).default([]),
 })
 
@@ -549,6 +563,46 @@ export function createTwelveDataProvider(
           name: h.name,
           weight: h.weight,
           shares: h.shares,
+          source: 'twelvedata',
+        }))
+      }),
+
+    fetchTechnicalIndicator: (symbol: string, indicator: string, timePeriod?: number, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = {
+          symbol,
+          interval: '1day',
+          time_period: String(timePeriod ?? 20),
+          apikey: apiKey,
+        }
+        if (startDate) params.start_date = startDate
+        if (endDate) params.end_date = endDate
+        const raw = await ky
+          .get(`${baseUrl}/${indicator}`, { searchParams: params })
+          .json()
+        const data = TwelveDataTechnicalIndicatorSchema.parse(raw)
+        const key = indicator.toLowerCase()
+        return data.values
+          .map(entry => ({
+            date: entry.datetime,
+            value: parseFloat(String(entry[key] ?? '0')),
+            source: 'twelvedata',
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchInstitutionalHolders: (symbol: string): Promise<InstitutionalHolder[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/institutional_holders`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataInstitutionalHoldersSchema.parse(raw)
+        return data.institutional_holders.map(h => ({
+          holder: h.entity_name,
+          shares: h.shares,
+          dateReported: h.date_reported,
+          change: h.change,
+          value: h.value,
           source: 'twelvedata',
         }))
       }),
