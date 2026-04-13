@@ -74,12 +74,14 @@ describe('FinnhubProvider', () => {
   })
 
   it('fetchGlobalNews calls /news with category general and returns mapped items', async () => {
+    // Use a timestamp within the lookback window (2026-04-10 00:00 UTC)
+    const recentTimestamp = Math.floor(new Date('2026-04-10T00:00:00Z').getTime() / 1000)
     vi.mocked(ky.get).mockReturnValue({
       json: vi.fn().mockResolvedValue([
         {
           headline: 'Global headline',
           url: 'https://example.com/global',
-          datetime: 1712836800,
+          datetime: recentTimestamp,
           summary: 'Global summary',
         },
       ]),
@@ -99,6 +101,23 @@ describe('FinnhubProvider', () => {
     expect(result).toHaveLength(1)
     expect(result[0].title).toBe('Global headline')
     expect(result[0].source).toBe('finnhub')
+  })
+
+  it('fetchGlobalNews filters out items outside the lookback window', async () => {
+    const oldTimestamp = Math.floor(new Date('2026-03-01T00:00:00Z').getTime() / 1000)
+    const recentTimestamp = Math.floor(new Date('2026-04-10T00:00:00Z').getTime() / 1000)
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { headline: 'Old news', url: 'https://example.com/old', datetime: oldTimestamp, summary: 'Old' },
+        { headline: 'Recent news', url: 'https://example.com/recent', datetime: recentTimestamp, summary: 'Recent' },
+      ]),
+    } as any)
+
+    const provider = createFinnhubProvider('test-key', 'https://finnhub.io/api/v1', { rateLimitMinTime: 0 })
+    const result = await provider.fetchGlobalNews!('2026-04-12', 7, 10)
+
+    expect(result).toHaveLength(1)
+    expect(result[0].title).toBe('Recent news')
   })
 
   it('fetchOHLCV returns mapped OHLCV bars', async () => {

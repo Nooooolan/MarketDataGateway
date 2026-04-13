@@ -182,19 +182,26 @@ export function createFinnhubProvider(
         }))
       }),
 
-    fetchGlobalNews: (_currDate: string, _lookbackDays = 7, limit = 10): Promise<NewsItem[]> =>
+    fetchGlobalNews: (currDate: string, lookbackDays = 7, limit = 10): Promise<NewsItem[]> =>
       limiter.schedule(async () => {
         const raw = await ky
           .get(`${baseUrl}/news`, { searchParams: { category: 'general', token: apiKey } })
           .json()
         const items = FinnhubNewsSchema.parse(raw)
-        return items.slice(0, limit).map(item => ({
-          title: item.headline,
-          url: item.url,
-          publishedAt: new Date(item.datetime * 1000).toISOString(),
-          summary: item.summary,
-          source: 'finnhub',
-        }))
+        // Client-side date filtering (Finnhub /news endpoint doesn't support date params)
+        const cutoff = new Date(currDate)
+        cutoff.setDate(cutoff.getDate() - lookbackDays)
+        const cutoffTs = cutoff.getTime()
+        return items
+          .filter(item => item.datetime * 1000 >= cutoffTs)
+          .slice(0, limit)
+          .map(item => ({
+            title: item.headline,
+            url: item.url,
+            publishedAt: new Date(item.datetime * 1000).toISOString(),
+            summary: item.summary,
+            source: 'finnhub',
+          }))
       }),
 
     fetchOHLCV: (symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>

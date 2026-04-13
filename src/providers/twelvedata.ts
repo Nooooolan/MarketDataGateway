@@ -169,17 +169,17 @@ export function createTwelveDataProvider(
           .sort((a, b) => a.date.localeCompare(b.date))
       }),
 
-    fetchNews: (symbol: string, _startDate?: string, _endDate?: string, _limit?: number): Promise<NewsItem[]> =>
+    fetchNews: (symbol: string, _startDate?: string, _endDate?: string, limit?: number): Promise<NewsItem[]> =>
       limiter.schedule(async () => {
         const raw = await ky
           .get(`${baseUrl}/press_releases`, {
-            searchParams: { symbol, apikey: apiKey },
+            searchParams: { symbol, size: String(limit ?? 10), apikey: apiKey },
           })
           .json()
         // Response may be bare array or wrapped in { press_releases: [...] }
         const arrayRaw = Array.isArray(raw) ? raw : (raw as any).press_releases ?? raw
         const data = TwelveDataPressReleaseSchema.parse(arrayRaw)
-        return data.map(item => ({
+        return data.slice(0, limit ?? 10).map(item => ({
           title: item.title,
           url: '',
           publishedAt: item.date,
@@ -366,10 +366,13 @@ export function createTwelveDataProvider(
         })
       }),
 
-    fetchEarningsCalendar: (_from?: string, _to?: string, symbol?: string): Promise<EarningsEvent[]> =>
+    fetchEarningsCalendar: (from?: string, to?: string, symbol?: string): Promise<EarningsEvent[]> =>
       limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol: symbol ?? '', apikey: apiKey }
+        if (from) params.start_date = from
+        if (to) params.end_date = to
         const raw = await ky
-          .get(`${baseUrl}/earnings_calendar`, { searchParams: { symbol: symbol ?? '', apikey: apiKey } })
+          .get(`${baseUrl}/earnings_calendar`, { searchParams: params })
           .json()
         const data = TwelveDataEarningsCalendarSchema.parse(raw)
         return data.earnings.map(e => ({
@@ -381,10 +384,13 @@ export function createTwelveDataProvider(
         }))
       }),
 
-    fetchDividends: (symbol: string, _from?: string, _to?: string): Promise<DividendRecord[]> =>
+    fetchDividends: (symbol: string, from?: string, to?: string): Promise<DividendRecord[]> =>
       limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol, apikey: apiKey }
+        if (from) params.start_date = from
+        if (to) params.end_date = to
         const raw = await ky
-          .get(`${baseUrl}/dividends`, { searchParams: { symbol, apikey: apiKey } })
+          .get(`${baseUrl}/dividends`, { searchParams: params })
           .json()
         const data = TwelveDataDividendsSchema.parse(raw)
         return data.dividends.map(d => ({
@@ -394,10 +400,13 @@ export function createTwelveDataProvider(
         }))
       }),
 
-    fetchSplits: (symbol: string, _from?: string, _to?: string): Promise<SplitRecord[]> =>
+    fetchSplits: (symbol: string, from?: string, to?: string): Promise<SplitRecord[]> =>
       limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol, apikey: apiKey }
+        if (from) params.start_date = from
+        if (to) params.end_date = to
         const raw = await ky
-          .get(`${baseUrl}/splits`, { searchParams: { symbol, apikey: apiKey } })
+          .get(`${baseUrl}/splits`, { searchParams: params })
           .json()
         const data = TwelveDataSplitsSchema.parse(raw)
         return data.splits.map(s => {

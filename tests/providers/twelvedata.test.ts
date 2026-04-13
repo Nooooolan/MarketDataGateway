@@ -340,6 +340,22 @@ describe('TwelveDataProvider', () => {
     expect(result[0].source).toBe('twelvedata')
   })
 
+  it('fetchEarningsCalendar passes from/to as start_date/end_date', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({ earnings: [] }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', { rateLimitMinTime: 0 })
+    await provider.fetchEarningsCalendar!('2026-04-01', '2026-04-30', 'AAPL')
+
+    expect(ky.get).toHaveBeenCalledWith(
+      'https://api.twelvedata.com/earnings_calendar',
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'AAPL', start_date: '2026-04-01', end_date: '2026-04-30' }),
+      }),
+    )
+  })
+
   it('fetchDividends maps payment_date to exDate', async () => {
     vi.mocked(ky.get).mockReturnValue({
       json: vi.fn().mockResolvedValue({
@@ -358,6 +374,22 @@ describe('TwelveDataProvider', () => {
     expect(result[0].exDate).toBe('2026-02-10')
     expect(result[0].amount).toBe(0.25)
     expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchDividends passes from/to as start_date/end_date', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({ dividends: [] }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', { rateLimitMinTime: 0 })
+    await provider.fetchDividends!('AAPL', '2025-01-01', '2025-12-31')
+
+    expect(ky.get).toHaveBeenCalledWith(
+      'https://api.twelvedata.com/dividends',
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'AAPL', start_date: '2025-01-01', end_date: '2025-12-31' }),
+      }),
+    )
   })
 
   it('fetchSplits parses ratio string into fromFactor and toFactor', async () => {
@@ -379,6 +411,22 @@ describe('TwelveDataProvider', () => {
     expect(result[0].toFactor).toBe(4)
     expect(result[0].fromFactor).toBe(1)
     expect(result[0].source).toBe('twelvedata')
+  })
+
+  it('fetchSplits passes from/to as start_date/end_date', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({ splits: [] }),
+    } as any)
+
+    const provider = createTwelveDataProvider('test-key', 'https://api.twelvedata.com', { rateLimitMinTime: 0 })
+    await provider.fetchSplits!('AAPL', '2024-01-01', '2025-12-31')
+
+    expect(ky.get).toHaveBeenCalledWith(
+      'https://api.twelvedata.com/splits',
+      expect.objectContaining({
+        searchParams: expect.objectContaining({ symbol: 'AAPL', start_date: '2024-01-01', end_date: '2025-12-31' }),
+      }),
+    )
   })
 
   it('fetchForexQuote maps exchange_rate response to ForexQuote', async () => {
