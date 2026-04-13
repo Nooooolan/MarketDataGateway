@@ -4,7 +4,7 @@ vi.mock('ky')
 import ky from 'ky'
 
 import { createFmpProvider } from '../../src/providers/fmp.js'
-import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from '../../src/providers/base.js'
+import type { OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding } from '../../src/providers/base.js'
 
 describe('FmpProvider', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -360,5 +360,271 @@ describe('FmpProvider', () => {
     expect(result[0].fromFactor).toBe(1)
     expect(result[0].toFactor).toBe(4)
     expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchForexQuote converts pair to symbol and maps price to rate', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { symbol: 'EURUSD', price: 1.0823, change: 0.001, changesPercentage: 0.09, timestamp: 1712836800 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: ForexQuote = await provider.fetchForexQuote!('EUR/USD')
+
+    expect(result.pair).toBe('EUR/USD')
+    expect(result.rate).toBe(1.0823)
+    expect(result.source).toBe('fmp')
+    // Verify the API was called with EURUSD (slash removed)
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/quote/EURUSD'),
+      expect.any(Object),
+    )
+  })
+
+  it('fetchForexOHLCV converts pair to symbol and returns OHLCV bars', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        historical: [
+          { date: '2026-04-10', open: 1.08, high: 1.09, low: 1.07, close: 1.082, adjClose: 1.082, volume: 50000 },
+          { date: '2026-04-09', open: 1.07, high: 1.085, low: 1.065, close: 1.08, adjClose: 1.08, volume: 45000 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: OHLCVBar[] = await provider.fetchForexOHLCV!('EUR/USD', '2026-04-09', '2026-04-10')
+
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-09')
+    expect(result[1].date).toBe('2026-04-10')
+    expect(result[0].source).toBe('fmp')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/historical-price-full/EURUSD'),
+      expect.any(Object),
+    )
+  })
+
+  it('fetchCryptoQuote converts pair to symbol and maps price', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { symbol: 'BTCUSD', price: 62500.0, change: 500, changesPercentage: 0.8, timestamp: 1712836800 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: CryptoQuote = await provider.fetchCryptoQuote!('BTC/USD')
+
+    expect(result.pair).toBe('BTC/USD')
+    expect(result.price).toBe(62500.0)
+    expect(result.source).toBe('fmp')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/quote/BTCUSD'),
+      expect.any(Object),
+    )
+  })
+
+  it('fetchCryptoOHLCV converts pair to symbol and returns OHLCV bars', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        historical: [
+          { date: '2026-04-10', open: 62000, high: 63500, low: 61500, close: 62800, adjClose: 62800, volume: 1200000000 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: OHLCVBar[] = await provider.fetchCryptoOHLCV!('BTC/USD', '2026-04-10', '2026-04-10')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].date).toBe('2026-04-10')
+    expect(result[0].close).toBe(62800)
+    expect(result[0].source).toBe('fmp')
+    expect(ky.get).toHaveBeenCalledWith(
+      expect.stringContaining('/historical-price-full/BTCUSD'),
+      expect.any(Object),
+    )
+  })
+
+  it('fetchCommodityQuote maps price, change, and changePercent', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { symbol: 'GCUSD', price: 2350.5, change: 12.3, changesPercentage: 0.52, timestamp: 1712836800 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: CommodityQuote = await provider.fetchCommodityQuote!('GCUSD')
+
+    expect(result.symbol).toBe('GCUSD')
+    expect(result.price).toBe(2350.5)
+    expect(result.change).toBe(12.3)
+    expect(result.changePercent).toBe(0.52)
+    expect(result.source).toBe('fmp')
+  })
+
+  it('fetchCommodityOHLCV returns sorted OHLCV bars', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        historical: [
+          { date: '2026-04-10', open: 2340, high: 2360, low: 2330, close: 2350, adjClose: 2350, volume: 500000 },
+          { date: '2026-04-09', open: 2320, high: 2345, low: 2315, close: 2340, adjClose: 2340, volume: 480000 },
+        ],
+      }),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: OHLCVBar[] = await provider.fetchCommodityOHLCV!('GCUSD', '2026-04-09', '2026-04-10')
+
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-09')
+    expect(result[1].date).toBe('2026-04-10')
+    expect(result[0].source).toBe('fmp')
+  })
+
+  it('fetchETFProfile maps profile[0] to ETFProfile with name from companyName', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { symbol: 'SPY', companyName: 'SPDR S&P 500 ETF Trust', mktCap: 550000000000 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: ETFProfile = await provider.fetchETFProfile!('SPY')
+
+    expect(result.symbol).toBe('SPY')
+    expect(result.name).toBe('SPDR S&P 500 ETF Trust')
+    expect(result.source).toBe('fmp')
+    expect(result.mktCap).toBe(550000000000)
+  })
+
+  it('fetchETFHoldings maps asset to symbol and weightPercentage to weight', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { asset: 'AAPL', name: 'Apple Inc', weightPercentage: 7.2, sharesNumber: 170000000 },
+      ]),
+    } as any)
+
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', {
+      rateLimitMinTime: 0,
+    })
+    const result: ETFHolding[] = await provider.fetchETFHoldings!('SPY')
+
+    expect(result).toHaveLength(1)
+    expect(result[0].symbol).toBe('AAPL')
+    expect(result[0].name).toBe('Apple Inc')
+    expect(result[0].weight).toBe(7.2)
+    expect(result[0].shares).toBe(170000000)
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchTechnicalIndicator', () => {
+  it('returns parsed SMA indicator results', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { date: '2026-04-10', sma: 181.3 },
+        { date: '2026-04-11', sma: 182.5 },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchTechnicalIndicator!('AAPL', 'sma', 20)
+    expect(result).toHaveLength(2)
+    expect(result[0].date).toBe('2026-04-10')
+    expect(result[0].value).toBe(181.3)
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchInstitutionalHolders', () => {
+  it('returns parsed holders', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { holder: 'Vanguard Group', shares: 1200000, dateReported: '2026-03-31', change: 50000, value: 219000000 },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchInstitutionalHolders!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].holder).toBe('Vanguard Group')
+    expect(result[0].shares).toBe(1200000)
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchSECFilings', () => {
+  it('returns parsed filings', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        { type: '10-K', fillingDate: '2026-02-01', acceptedDate: '2026-02-02', link: 'https://sec.gov/filing/1' },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchSECFilings!('AAPL')
+    expect(result).toHaveLength(1)
+    expect(result[0].form).toBe('10-K')
+    expect(result[0].filedDate).toBe('2026-02-01')
+    expect(result[0].url).toBe('https://sec.gov/filing/1')
+    expect(result[0].source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchMarketMovers', () => {
+  it('returns gainers, losers, and most active', async () => {
+    vi.mocked(ky.get)
+      .mockReturnValueOnce({ json: vi.fn().mockResolvedValue([
+        { symbol: 'AAPL', name: 'Apple', price: 182.5, change: 5, changesPercentage: 2.82 },
+      ]) } as any)
+      .mockReturnValueOnce({ json: vi.fn().mockResolvedValue([
+        { symbol: 'TSLA', name: 'Tesla', price: 150, change: -3, changesPercentage: -1.96 },
+      ]) } as any)
+      .mockReturnValueOnce({ json: vi.fn().mockResolvedValue([
+        { symbol: 'NVDA', name: 'Nvidia', price: 800, change: 10, changesPercentage: 1.27, volume: 2000000 },
+      ]) } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchMarketMovers!()
+    expect(result.gainers).toHaveLength(1)
+    expect(result.gainers[0].symbol).toBe('AAPL')
+    expect(result.losers[0].symbol).toBe('TSLA')
+    expect(result.mostActive[0].symbol).toBe('NVDA')
+    expect(result.source).toBe('fmp')
+  })
+})
+
+describe('FmpProvider.fetchESGScores', () => {
+  it('returns parsed ESG scores from v4 endpoint', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue([
+        {
+          symbol: 'AAPL',
+          date: '2026-01-01',
+          environmentScore: 68.0,
+          socialScore: 75.0,
+          governanceScore: 74.5,
+          ESGScore: 72.5,
+        },
+      ]),
+    } as any)
+    const provider = createFmpProvider('test-key', 'https://financialmodelingprep.com/api/v3', { rateLimitMinTime: 0 })
+    const result = await provider.fetchESGScores!('AAPL')
+    expect(result.symbol).toBe('AAPL')
+    expect(result.totalScore).toBe(72.5)
+    expect(result.environmentScore).toBe(68)
+    expect(result.date).toBe('2026-01-01')
+    expect(result.source).toBe('fmp')
   })
 })

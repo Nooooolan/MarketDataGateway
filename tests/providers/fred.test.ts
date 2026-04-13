@@ -158,3 +158,27 @@ describe('FredProvider', () => {
     expect(result[0].source).toBe('fred')
   })
 })
+
+describe('FredProvider.fetchGeoSeries', () => {
+  it('returns parsed geo series data', async () => {
+    vi.mocked(ky.get).mockReturnValue({
+      json: vi.fn().mockResolvedValue({
+        meta: { title: 'Unemployment Rate' },
+        data: {
+          '2026-01-01': [
+            { region: 'Alabama', code: '01', value: '3.2', series_id: 'ALUR' },
+            { region: 'Alaska', code: '02', value: '6.1', series_id: 'AKUR' },
+          ],
+        },
+      }),
+    } as any)
+    const provider = createFredProvider('test-key', 'https://api.stlouisfed.org/fred', { rateLimitMinTime: 0 })
+    const result = await provider.fetchGeoSeries!('UNRATE')
+    expect(result).toHaveLength(2)
+    expect(result[0].region).toBe('Alabama')
+    expect(result[0].code).toBe('01')
+    expect(result[0].value).toBe(3.2)
+    expect(result[0].date).toBe('2026-01-01')
+    expect(result[0].source).toBe('fred')
+  })
+})

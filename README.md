@@ -24,9 +24,32 @@ A unified API gateway that aggregates financial market data from multiple provid
 | Cash Flow | ✓ | ✓ | ✓ | ✓ | ✓ | | |
 | Income Statement | ✓ | ✓ | ✓ | ✓ | ✓ | | |
 | Insider Transactions | ✓ | ✓ | ✓ | ✓ | ✓ | | |
+| Analyst Ratings | | ✓ | ✓ | ✓ | | | |
+| Price Target | | ✓ | ✓ | ✓ | | | |
+| EPS Estimates | | ✓ | ✓ | ✓ | | | |
+| Earnings | | ✓ | ✓ | ✓ | | | |
+| Earnings Calendar | | ✓ | ✓ | ✓ | | | |
+| Dividends | | ✓ | ✓ | ✓ | | | |
+| Splits | | ✓ | ✓ | ✓ | | | |
+| Forex Quote | | ✓ | ✓ | ✓ | | | |
+| Forex OHLCV | | ✓ | ✓ | ✓ | | | |
+| Crypto Quote | | | ✓ | ✓ | | | |
+| Crypto OHLCV | | ✓ | ✓ | ✓ | | | |
+| Commodity Quote | | | ✓ | ✓ | | | |
+| Commodity OHLCV | | | ✓ | ✓ | | | |
+| ETF Profile | | ✓ | ✓ | ✓ | | | |
+| ETF Holdings | | ✓ | ✓ | ✓ | | | |
+| Technical Indicator | | ✓ | ✓ | ✓ | | | |
+| Institutional Holders | | ✓ | ✓ | ✓ | | | |
+| SEC Filings | | ✓ | ✓ | | | | |
+| Market Movers | | | ✓ | | | | |
+| Options Chain | | | | | | | |
+| ESG Scores | | ✓ | ✓ | | | | |
+| Entity Stats | | | | | | | |
 | Economic Series | | | | | | | ✓ |
 | Series Search | | | | | | | ✓ |
 | Categories / Releases | | | | | | | ✓ |
+| Geo Series | | | | | | | ✓ |
 
 ## Quick Start
 
@@ -82,7 +105,7 @@ Response shape:
 
 ### Single-Provider Endpoints
 
-Query a specific provider directly.
+Query a specific provider directly. `:source` is one of: `alphavantage`, `finnhub`, `fmp`, `twelvedata`, `yfinance`, `marketaux`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -95,8 +118,28 @@ Query a specific provider directly.
 | GET | `/v1/provider/:source/cash-flow/:symbol?freq=quarterly&currDate=...` | Cash flow |
 | GET | `/v1/provider/:source/income-statement/:symbol?freq=quarterly&currDate=...` | Income statement |
 | GET | `/v1/provider/:source/insider-transactions/:symbol` | Insider transactions |
-
-`:source` is one of: `alphavantage`, `finnhub`, `fmp`, `twelvedata`, `yfinance`, `marketaux`.
+| GET | `/v1/provider/:source/analyst-ratings/:symbol` | Analyst ratings |
+| GET | `/v1/provider/:source/price-target/:symbol` | Price target consensus |
+| GET | `/v1/provider/:source/eps-estimates/:symbol` | EPS estimates |
+| GET | `/v1/provider/:source/earnings/:symbol` | Historical earnings |
+| GET | `/v1/provider/:source/earnings-calendar?from=...&to=...&symbol=...` | Earnings calendar |
+| GET | `/v1/provider/:source/dividends/:symbol?from=...&to=...` | Dividend history |
+| GET | `/v1/provider/:source/splits/:symbol?from=...&to=...` | Split history |
+| GET | `/v1/provider/:source/forex-quote?pair=EUR/USD` | Forex quote |
+| GET | `/v1/provider/:source/forex-ohlcv?pair=EUR/USD&start=...&end=...` | Forex OHLCV |
+| GET | `/v1/provider/:source/crypto-quote?pair=BTC/USD` | Crypto quote |
+| GET | `/v1/provider/:source/crypto-ohlcv?pair=BTC/USD&start=...&end=...` | Crypto OHLCV |
+| GET | `/v1/provider/:source/commodity-quote/:symbol` | Commodity quote |
+| GET | `/v1/provider/:source/commodity-ohlcv/:symbol?start=...&end=...` | Commodity OHLCV |
+| GET | `/v1/provider/:source/etf-profile/:symbol` | ETF profile |
+| GET | `/v1/provider/:source/etf-holdings/:symbol` | ETF holdings |
+| GET | `/v1/provider/:source/technical-indicator/:symbol?indicator=sma&timePeriod=20&start=...&end=...` | Technical indicator |
+| GET | `/v1/provider/:source/institutional-holders/:symbol` | Institutional holders |
+| GET | `/v1/provider/:source/sec-filings/:symbol?form=10-K&limit=20` | SEC filings |
+| GET | `/v1/provider/:source/market-movers` | Market movers (gainers/losers/active) |
+| GET | `/v1/provider/:source/options-chain/:symbol?expiration=...` | Options chain |
+| GET | `/v1/provider/:source/esg/:symbol` | ESG scores |
+| GET | `/v1/provider/:source/entity-stats/:symbol` | Entity sentiment stats |
 
 ### FRED-Specific Endpoints
 
@@ -107,6 +150,7 @@ Query a specific provider directly.
 | GET | `/v1/provider/fred/series-metadata/:seriesId` | Series metadata |
 | GET | `/v1/provider/fred/categories/:categoryId?` | Browse categories |
 | GET | `/v1/provider/fred/releases?limit=20` | Recent releases |
+| GET | `/v1/provider/fred/geo-series/:seriesId?date=YYYY-MM-DD` | GeoFRED regional data |
 
 ### Health Check
 

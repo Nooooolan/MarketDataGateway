@@ -35,7 +35,7 @@ export interface OHLCVBar {
   open: number
   high: number
   low: number
-  close: number       // Always split & dividend adjusted
+  close: number
   volume: number
   source: string
 }
@@ -160,6 +160,53 @@ export interface SplitRecord {
   source: string
 }
 
+// === Batch 3: Multi-Asset types ===
+
+export interface ForexQuote {
+  pair: string
+  rate: number
+  bid?: number
+  ask?: number
+  timestamp: string
+  source: string
+}
+
+export interface CryptoQuote {
+  pair: string
+  price: number
+  volume24h?: number
+  marketCap?: number
+  timestamp: string
+  source: string
+}
+
+export interface CommodityQuote {
+  symbol: string
+  price: number
+  change?: number
+  changePercent?: number
+  timestamp: string
+  source: string
+}
+
+export interface ETFProfile {
+  symbol: string
+  name: string
+  expenseRatio?: number
+  aum?: number
+  holdingsCount?: number
+  source: string
+  [key: string]: unknown
+}
+
+export interface ETFHolding {
+  symbol: string
+  name: string
+  weight: number
+  shares?: number
+  source: string
+}
+
 // === Capability interfaces ===
 
 export interface BaseProvider {
@@ -232,6 +279,134 @@ export interface SplitsCapability {
   fetchSplits(symbol: string, from?: string, to?: string): Promise<SplitRecord[]>
 }
 
+export interface ForexQuoteCapability { fetchForexQuote(pair: string): Promise<ForexQuote> }
+export interface ForexOHLCVCapability { fetchForexOHLCV(pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> }
+export interface CryptoQuoteCapability { fetchCryptoQuote(pair: string): Promise<CryptoQuote> }
+export interface CryptoOHLCVCapability { fetchCryptoOHLCV(pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> }
+export interface CommodityQuoteCapability { fetchCommodityQuote(symbol: string): Promise<CommodityQuote> }
+export interface CommodityOHLCVCapability { fetchCommodityOHLCV(symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> }
+export interface ETFProfileCapability { fetchETFProfile(symbol: string): Promise<ETFProfile> }
+export interface ETFHoldingsCapability { fetchETFHoldings(symbol: string): Promise<ETFHolding[]> }
+
+// === Batch 4: Advanced Data types ===
+
+export interface TechnicalIndicatorResult {
+  date: string
+  value: number
+  source: string
+}
+
+export interface InstitutionalHolder {
+  holder: string
+  shares: number
+  dateReported: string
+  change?: number
+  value?: number
+  source: string
+}
+
+export interface SECFiling {
+  form: string
+  filedDate: string
+  acceptedDate?: string
+  url: string
+  source: string
+}
+
+export interface MarketMover {
+  symbol: string
+  name?: string
+  price: number
+  change: number
+  changePercent: number
+  volume?: number
+  source: string
+}
+
+export interface MarketMoversResult {
+  gainers: MarketMover[]
+  losers: MarketMover[]
+  mostActive: MarketMover[]
+  source: string
+}
+
+export interface TechnicalIndicatorCapability {
+  fetchTechnicalIndicator(symbol: string, indicator: string, timePeriod?: number, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]>
+}
+
+export interface InstitutionalHoldingsCapability {
+  fetchInstitutionalHolders(symbol: string): Promise<InstitutionalHolder[]>
+}
+
+export interface SECFilingsCapability {
+  fetchSECFilings(symbol: string, form?: string, limit?: number): Promise<SECFiling[]>
+}
+
+export interface MarketMoversCapability {
+  fetchMarketMovers(): Promise<MarketMoversResult>
+}
+
+// === Batch 5: Specialized Extension types ===
+
+export interface OptionsContract {
+  contractId: string
+  symbol: string
+  type: 'call' | 'put'
+  strike: number
+  expiration: string
+  lastPrice: number
+  bid?: number
+  ask?: number
+  volume?: number
+  openInterest?: number
+  impliedVolatility?: number
+  source: string
+}
+
+export interface ESGScore {
+  symbol: string
+  totalScore: number
+  environmentScore?: number
+  socialScore?: number
+  governanceScore?: number
+  date?: string
+  source: string
+  [key: string]: unknown
+}
+
+export interface EntityStats {
+  symbol: string
+  sentimentAvg?: number
+  sentimentCount?: number
+  source: string
+  [key: string]: unknown
+}
+
+export interface GeoSeriesResult {
+  region: string
+  code: string
+  value: number
+  date: string
+  seriesId: string
+  source: string
+}
+
+export interface OptionsCapability {
+  fetchOptionsChain(symbol: string, expirationDate?: string): Promise<OptionsContract[]>
+}
+
+export interface ESGCapability {
+  fetchESGScores(symbol: string): Promise<ESGScore>
+}
+
+export interface EntityStatsCapability {
+  fetchEntityStats(symbol: string): Promise<EntityStats>
+}
+
+export interface GeoEconomicCapability {
+  fetchGeoSeries(seriesId: string, date?: string): Promise<GeoSeriesResult[]>
+}
+
 // === Combined Provider type ===
 
 export type Provider = BaseProvider & Partial<
@@ -251,7 +426,23 @@ export type Provider = BaseProvider & Partial<
   EarningsCapability &
   EarningsCalendarCapability &
   DividendsCapability &
-  SplitsCapability
+  SplitsCapability &
+  ForexQuoteCapability &
+  ForexOHLCVCapability &
+  CryptoQuoteCapability &
+  CryptoOHLCVCapability &
+  CommodityQuoteCapability &
+  CommodityOHLCVCapability &
+  ETFProfileCapability &
+  ETFHoldingsCapability &
+  TechnicalIndicatorCapability &
+  InstitutionalHoldingsCapability &
+  SECFilingsCapability &
+  MarketMoversCapability &
+  OptionsCapability &
+  ESGCapability &
+  EntityStatsCapability &
+  GeoEconomicCapability
 >
 
 // === Type guards ===
@@ -319,3 +510,19 @@ export function hasDividends(p: Provider): p is Provider & DividendsCapability {
 export function hasSplits(p: Provider): p is Provider & SplitsCapability {
   return typeof p.fetchSplits === 'function'
 }
+export function hasForexQuote(p: Provider): p is Provider & ForexQuoteCapability { return typeof p.fetchForexQuote === 'function' }
+export function hasForexOHLCV(p: Provider): p is Provider & ForexOHLCVCapability { return typeof p.fetchForexOHLCV === 'function' }
+export function hasCryptoQuote(p: Provider): p is Provider & CryptoQuoteCapability { return typeof p.fetchCryptoQuote === 'function' }
+export function hasCryptoOHLCV(p: Provider): p is Provider & CryptoOHLCVCapability { return typeof p.fetchCryptoOHLCV === 'function' }
+export function hasCommodityQuote(p: Provider): p is Provider & CommodityQuoteCapability { return typeof p.fetchCommodityQuote === 'function' }
+export function hasCommodityOHLCV(p: Provider): p is Provider & CommodityOHLCVCapability { return typeof p.fetchCommodityOHLCV === 'function' }
+export function hasETFProfile(p: Provider): p is Provider & ETFProfileCapability { return typeof p.fetchETFProfile === 'function' }
+export function hasETFHoldings(p: Provider): p is Provider & ETFHoldingsCapability { return typeof p.fetchETFHoldings === 'function' }
+export function hasTechnicalIndicator(p: Provider): p is Provider & TechnicalIndicatorCapability { return typeof p.fetchTechnicalIndicator === 'function' }
+export function hasInstitutionalHolders(p: Provider): p is Provider & InstitutionalHoldingsCapability { return typeof p.fetchInstitutionalHolders === 'function' }
+export function hasSECFilings(p: Provider): p is Provider & SECFilingsCapability { return typeof p.fetchSECFilings === 'function' }
+export function hasMarketMovers(p: Provider): p is Provider & MarketMoversCapability { return typeof p.fetchMarketMovers === 'function' }
+export function hasOptionsChain(p: Provider): p is Provider & OptionsCapability { return typeof p.fetchOptionsChain === 'function' }
+export function hasESGScores(p: Provider): p is Provider & ESGCapability { return typeof p.fetchESGScores === 'function' }
+export function hasEntityStats(p: Provider): p is Provider & EntityStatsCapability { return typeof p.fetchEntityStats === 'function' }
+export function hasGeoSeries(p: Provider): p is Provider & GeoEconomicCapability { return typeof p.fetchGeoSeries === 'function' }

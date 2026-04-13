@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling, MarketMover, MarketMoversResult, ESGScore } from './base.js'
 
 const FmpQuoteSchema = z.array(z.object({
   symbol: z.string(),
@@ -67,6 +67,48 @@ const FmpSplitHistSchema = z.object({
   })).default([]),
 })
 
+const FmpETFHolderSchema = z.array(z.object({
+  asset: z.string(), name: z.string().default(''),
+  weightPercentage: z.number().default(0), sharesNumber: z.number().default(0),
+}))
+
+const FmpTechnicalIndicatorSchema = z.array(z.object({
+  date: z.string(),
+}).passthrough())
+
+const FmpInstitutionalHolderSchema = z.array(z.object({
+  holder: z.string(),
+  shares: z.number(),
+  dateReported: z.string(),
+  change: z.number().optional(),
+  value: z.number().optional(),
+}))
+
+const FmpSECFilingSchema = z.array(z.object({
+  type: z.string(),
+  fillingDate: z.string(),
+  acceptedDate: z.string().optional(),
+  link: z.string(),
+}))
+
+const FmpMarketMoverSchema = z.array(z.object({
+  symbol: z.string(),
+  name: z.string().optional(),
+  price: z.number(),
+  change: z.number(),
+  changesPercentage: z.number(),
+  volume: z.number().optional(),
+}))
+
+const FmpESGSchema = z.array(z.object({
+  symbol: z.string(),
+  date: z.string().optional(),
+  environmentScore: z.number().optional(),
+  socialScore: z.number().optional(),
+  governanceScore: z.number().optional(),
+  ESGScore: z.number().optional(),
+}))
+
 export function createFmpProvider(
   apiKey: string,
   baseUrl: string,
@@ -76,6 +118,8 @@ export function createFmpProvider(
     minTime: options?.rateLimitMinTime ?? 200,
     maxConcurrent: 1,
   })
+
+  const pairToSymbol = (pair: string) => pair.replace('/', '')
 
   return {
     name: 'fmp',
@@ -369,6 +413,248 @@ export function createFmpProvider(
           toFactor: r.numerator,
           source: 'fmp',
         }))
+      }),
+
+    fetchForexQuote: (pair: string): Promise<ForexQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/quote/${pairToSymbol(pair)}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpQuoteSchema.parse(raw)
+        const item = items[0]
+        if (!item) throw new Error(`FMP returned no data for pair: ${pair}`)
+        return {
+          pair,
+          rate: item.price,
+          timestamp: new Date(item.timestamp * 1000).toISOString(),
+          source: 'fmp',
+        }
+      }),
+
+    fetchForexOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/historical-price-full/${pairToSymbol(pair)}`, {
+            searchParams: { from: startDate, to: endDate, apikey: apiKey },
+          })
+          .json()
+        const parsed = FmpHistoricalSchema.parse(raw)
+        return parsed.historical
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map(bar => ({
+            date: bar.date,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.adjClose ?? bar.close,
+            volume: bar.volume,
+            source: 'fmp',
+          }))
+      }),
+
+    fetchCryptoQuote: (pair: string): Promise<CryptoQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/quote/${pairToSymbol(pair)}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpQuoteSchema.parse(raw)
+        const item = items[0]
+        if (!item) throw new Error(`FMP returned no data for pair: ${pair}`)
+        return {
+          pair,
+          price: item.price,
+          timestamp: new Date(item.timestamp * 1000).toISOString(),
+          source: 'fmp',
+        }
+      }),
+
+    fetchCryptoOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/historical-price-full/${pairToSymbol(pair)}`, {
+            searchParams: { from: startDate, to: endDate, apikey: apiKey },
+          })
+          .json()
+        const parsed = FmpHistoricalSchema.parse(raw)
+        return parsed.historical
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map(bar => ({
+            date: bar.date,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.adjClose ?? bar.close,
+            volume: bar.volume,
+            source: 'fmp',
+          }))
+      }),
+
+    fetchCommodityQuote: (symbol: string): Promise<CommodityQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/quote/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpQuoteSchema.parse(raw)
+        const item = items[0]
+        if (!item) throw new Error(`FMP returned no data for symbol: ${symbol}`)
+        return {
+          symbol,
+          price: item.price,
+          change: item.change,
+          changePercent: item.changesPercentage,
+          timestamp: new Date(item.timestamp * 1000).toISOString(),
+          source: 'fmp',
+        }
+      }),
+
+    fetchCommodityOHLCV: (symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/historical-price-full/${symbol}`, {
+            searchParams: { from: startDate, to: endDate, apikey: apiKey },
+          })
+          .json()
+        const parsed = FmpHistoricalSchema.parse(raw)
+        return parsed.historical
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map(bar => ({
+            date: bar.date,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.adjClose ?? bar.close,
+            volume: bar.volume,
+            source: 'fmp',
+          }))
+      }),
+
+    fetchETFProfile: (symbol: string): Promise<ETFProfile> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/profile/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const profile = FmpProfileSchema.parse(raw)
+        const profileData = profile[0] ?? {}
+        return {
+          ...profileData,
+          symbol: (profileData.symbol as string) ?? symbol,
+          name: (profileData.companyName as string) ?? '',
+          source: 'fmp',
+        }
+      }),
+
+    fetchETFHoldings: (symbol: string): Promise<ETFHolding[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf-holder/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const holdings = FmpETFHolderSchema.parse(raw)
+        return holdings.map(h => ({
+          symbol: h.asset,
+          name: h.name,
+          weight: h.weightPercentage,
+          shares: h.sharesNumber,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchTechnicalIndicator: (symbol: string, indicator: string, timePeriod = 20, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/technical_indicator/daily/${symbol}`, {
+            searchParams: { period: timePeriod, type: indicator, apikey: apiKey },
+          })
+          .json()
+        const items = FmpTechnicalIndicatorSchema.parse(raw)
+        const results: TechnicalIndicatorResult[] = []
+        for (const item of items) {
+          const rec = item as Record<string, unknown>
+          const val = rec[indicator]
+          if (val == null || typeof val !== 'number') continue
+          const entry: TechnicalIndicatorResult = { date: item.date, value: val, source: 'fmp' }
+          if (startDate && entry.date < startDate) continue
+          if (endDate && entry.date > endDate) continue
+          results.push(entry)
+        }
+        return results.sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchInstitutionalHolders: (symbol: string): Promise<InstitutionalHolder[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/institutional-holder/${symbol}`, { searchParams: { apikey: apiKey } })
+          .json()
+        const items = FmpInstitutionalHolderSchema.parse(raw)
+        return items.map(item => ({
+          holder: item.holder,
+          shares: item.shares,
+          dateReported: item.dateReported,
+          change: item.change,
+          value: item.value,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchSECFilings: (symbol: string, form?: string, limit = 20): Promise<SECFiling[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string | number> = { limit, apikey: apiKey }
+        if (form) params.type = form
+        const raw = await ky
+          .get(`${baseUrl}/sec_filings/${symbol}`, { searchParams: params })
+          .json()
+        const items = FmpSECFilingSchema.parse(raw)
+        return items.map(item => ({
+          form: item.type,
+          filedDate: item.fillingDate,
+          acceptedDate: item.acceptedDate,
+          url: item.link,
+          source: 'fmp',
+        }))
+      }),
+
+    fetchMarketMovers: (): Promise<MarketMoversResult> =>
+      limiter.schedule(async () => {
+        const [gainersRaw, losersRaw, activesRaw] = await Promise.all([
+          ky.get(`${baseUrl}/stock_market/gainers`, { searchParams: { apikey: apiKey } }).json(),
+          ky.get(`${baseUrl}/stock_market/losers`, { searchParams: { apikey: apiKey } }).json(),
+          ky.get(`${baseUrl}/stock_market/actives`, { searchParams: { apikey: apiKey } }).json(),
+        ])
+        const mapMover = (item: z.infer<typeof FmpMarketMoverSchema>[number]): MarketMover => ({
+          symbol: item.symbol,
+          name: item.name,
+          price: item.price,
+          change: item.change,
+          changePercent: item.changesPercentage,
+          volume: item.volume,
+          source: 'fmp',
+        })
+        const gainers = FmpMarketMoverSchema.parse(gainersRaw).map(mapMover)
+        const losers = FmpMarketMoverSchema.parse(losersRaw).map(mapMover)
+        const mostActive = FmpMarketMoverSchema.parse(activesRaw).map(mapMover)
+        return { gainers, losers, mostActive, source: 'fmp' }
+      }),
+
+    fetchESGScores: (symbol: string): Promise<ESGScore> =>
+      limiter.schedule(async () => {
+        // FMP ESG endpoint is on v4; derive the v4 base URL from the v3 baseUrl
+        const v4BaseUrl = baseUrl.replace('/v3', '/v4')
+        const raw = await ky
+          .get(`${v4BaseUrl}/esg-environmental-social-governance-data`, {
+            searchParams: { symbol, apikey: apiKey },
+          })
+          .json()
+        const items = FmpESGSchema.parse(raw)
+        const item = items[0]
+        if (!item) throw new Error(`FMP returned no ESG data for symbol: ${symbol}`)
+        return {
+          symbol: item.symbol,
+          totalScore: item.ESGScore ?? 0,
+          environmentScore: item.environmentScore,
+          socialScore: item.socialScore,
+          governanceScore: item.governanceScore,
+          date: item.date,
+          source: 'fmp',
+        }
       }),
   }
 }

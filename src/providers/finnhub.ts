@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder, SECFiling, ESGScore } from './base.js'
 
 const FinnhubQuoteSchema = z.object({
   c: z.number(),
@@ -84,6 +84,55 @@ const FinnhubSplitSchema = z.array(z.object({
   date: z.string(), fromFactor: z.number(), toFactor: z.number(),
 }))
 
+const FinnhubForexRatesSchema = z.object({
+  quote: z.record(z.string(), z.number()),
+})
+
+const FinnhubETFProfileSchema = z.record(z.string(), z.any())
+
+const FinnhubETFHoldingsSchema = z.object({
+  holdings: z.array(z.object({
+    symbol: z.string(), name: z.string().default(''),
+    percent: z.number(), share: z.number().default(0),
+  })).default([]),
+})
+
+const FinnhubIndicatorSchema = z.object({
+  t: z.array(z.number()).default([]),
+}).passthrough()
+
+const FinnhubInstitutionalSchema = z.object({
+  data: z.array(z.object({
+    name: z.string(),
+    share: z.number(),
+    change: z.number().default(0),
+    filingDate: z.string(),
+    value: z.number().default(0),
+  })).default([]),
+})
+
+const FinnhubFilingsSchema = z.array(z.object({
+  form: z.string(),
+  filedDate: z.string(),
+  acceptedDate: z.string().optional(),
+  reportUrl: z.string(),
+}))
+
+const FinnhubESGSchema = z.object({
+  symbol: z.string().optional(),
+  totalESGScore: z.number().optional(),
+  environmentScore: z.number().optional(),
+  socialScore: z.number().optional(),
+  governanceScore: z.number().optional(),
+  data: z.array(z.object({
+    totalESGScore: z.number().optional(),
+    environmentScore: z.number().optional(),
+    socialScore: z.number().optional(),
+    governanceScore: z.number().optional(),
+    date: z.string().optional(),
+  })).optional(),
+})
+
 export function createFinnhubProvider(
   apiKey: string,
   baseUrl: string,
@@ -93,6 +142,8 @@ export function createFinnhubProvider(
     minTime: options?.rateLimitMinTime ?? 1000, // 60 req/min
     maxConcurrent: 1,
   })
+
+  const splitPair = (pair: string) => { const [from, to] = pair.split('/'); return { from: from!, to: to! } }
 
   return {
     name: 'finnhub',
@@ -131,19 +182,26 @@ export function createFinnhubProvider(
         }))
       }),
 
-    fetchGlobalNews: (_currDate: string, _lookbackDays = 7, limit = 10): Promise<NewsItem[]> =>
+    fetchGlobalNews: (currDate: string, lookbackDays = 7, limit = 10): Promise<NewsItem[]> =>
       limiter.schedule(async () => {
         const raw = await ky
           .get(`${baseUrl}/news`, { searchParams: { category: 'general', token: apiKey } })
           .json()
         const items = FinnhubNewsSchema.parse(raw)
-        return items.slice(0, limit).map(item => ({
-          title: item.headline,
-          url: item.url,
-          publishedAt: new Date(item.datetime * 1000).toISOString(),
-          summary: item.summary,
-          source: 'finnhub',
-        }))
+        // Client-side date filtering (Finnhub /news endpoint doesn't support date params)
+        const cutoff = new Date(currDate)
+        cutoff.setDate(cutoff.getDate() - lookbackDays)
+        const cutoffTs = cutoff.getTime()
+        return items
+          .filter(item => item.datetime * 1000 >= cutoffTs)
+          .slice(0, limit)
+          .map(item => ({
+            title: item.headline,
+            url: item.url,
+            publishedAt: new Date(item.datetime * 1000).toISOString(),
+            summary: item.summary,
+            source: 'finnhub',
+          }))
       }),
 
     fetchOHLCV: (symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
@@ -364,6 +422,186 @@ export function createFinnhubProvider(
           toFactor: s.toFactor,
           source: 'finnhub',
         }))
+      }),
+
+    fetchForexQuote: (pair: string): Promise<ForexQuote> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const raw = await ky
+          .get(`${baseUrl}/forex/rates`, { searchParams: { base: from, token: apiKey } })
+          .json()
+        const data = FinnhubForexRatesSchema.parse(raw)
+        return {
+          pair,
+          rate: data.quote[to] ?? 0,
+          timestamp: new Date().toISOString(),
+          source: 'finnhub',
+        }
+      }),
+
+    fetchForexOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const unixStart = Math.floor(new Date(startDate).getTime() / 1000)
+        const unixEnd = Math.floor(new Date(endDate).getTime() / 1000) + 86400
+        const raw = await ky
+          .get(`${baseUrl}/forex/candle`, {
+            searchParams: { symbol: `OANDA:${from}_${to}`, resolution: 'D', from: unixStart, to: unixEnd, token: apiKey },
+          })
+          .json()
+        const data = FinnhubCandleSchema.parse(raw)
+        if (data.s !== 'ok') return []
+        return data.t.map((t, i) => ({
+          date: new Date(t * 1000).toISOString().slice(0, 10),
+          open: data.o[i],
+          high: data.h[i],
+          low: data.l[i],
+          close: data.c[i],
+          volume: data.v[i],
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchCryptoOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const { from, to } = splitPair(pair)
+        const unixStart = Math.floor(new Date(startDate).getTime() / 1000)
+        const unixEnd = Math.floor(new Date(endDate).getTime() / 1000) + 86400
+        const raw = await ky
+          .get(`${baseUrl}/crypto/candle`, {
+            searchParams: { symbol: `BINANCE:${from}-${to}`, resolution: 'D', from: unixStart, to: unixEnd, token: apiKey },
+          })
+          .json()
+        const data = FinnhubCandleSchema.parse(raw)
+        if (data.s !== 'ok') return []
+        return data.t.map((t, i) => ({
+          date: new Date(t * 1000).toISOString().slice(0, 10),
+          open: data.o[i],
+          high: data.h[i],
+          low: data.l[i],
+          close: data.c[i],
+          volume: data.v[i],
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchETFProfile: (symbol: string): Promise<ETFProfile> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf/profile`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubETFProfileSchema.parse(raw)
+        return {
+          symbol: (data.symbol as string | undefined) ?? symbol,
+          name: (data.name as string | undefined) ?? '',
+          expenseRatio: data.expenseRatio as number | undefined,
+          aum: data.aum as number | undefined,
+          holdingsCount: data.holdingsCount as number | undefined,
+          ...data,
+          source: 'finnhub',
+        }
+      }),
+
+    fetchETFHoldings: (symbol: string): Promise<ETFHolding[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf/holdings`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubETFHoldingsSchema.parse(raw)
+        return data.holdings.map(h => ({
+          symbol: h.symbol,
+          name: h.name,
+          weight: h.percent,
+          shares: h.share,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchTechnicalIndicator: (symbol: string, indicator: string, timePeriod = 20, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]> =>
+      limiter.schedule(async () => {
+        const now = Math.floor(Date.now() / 1000)
+        const from = startDate ? Math.floor(new Date(startDate).getTime() / 1000) : now - 365 * 86400
+        const to = endDate ? Math.floor(new Date(endDate).getTime() / 1000) + 86400 : now
+        const raw = await ky
+          .get(`${baseUrl}/indicator`, {
+            searchParams: {
+              symbol,
+              resolution: 'D',
+              from,
+              to,
+              indicator,
+              indicatorFields: JSON.stringify({ timeperiod: timePeriod }),
+              token: apiKey,
+            },
+          })
+          .json()
+        const data = FinnhubIndicatorSchema.parse(raw)
+        const key = indicator.toLowerCase()
+        const values = (data as Record<string, unknown>)[key] as number[] | undefined
+        if (!values) return []
+        const results: TechnicalIndicatorResult[] = []
+        for (let i = 0; i < data.t.length; i++) {
+          if (values[i] != null) {
+            results.push({
+              date: new Date(data.t[i] * 1000).toISOString().slice(0, 10),
+              value: values[i],
+              source: 'finnhub',
+            })
+          }
+        }
+        return results
+      }),
+
+    fetchInstitutionalHolders: (symbol: string): Promise<InstitutionalHolder[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/institutional-ownership`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubInstitutionalSchema.parse(raw)
+        return data.data.map(h => ({
+          holder: h.name,
+          shares: h.share,
+          dateReported: h.filingDate,
+          change: h.change,
+          value: h.value,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchSECFilings: (symbol: string, form?: string, limit = 20): Promise<SECFiling[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol, token: apiKey }
+        if (form) params.form = form
+        const raw = await ky
+          .get(`${baseUrl}/stock/filings`, { searchParams: params })
+          .json()
+        const data = FinnhubFilingsSchema.parse(raw)
+        return data.slice(0, limit).map(f => ({
+          form: f.form,
+          filedDate: f.filedDate,
+          acceptedDate: f.acceptedDate,
+          url: f.reportUrl,
+          source: 'finnhub',
+        }))
+      }),
+
+    fetchESGScores: (symbol: string): Promise<ESGScore> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/stock/esg`, { searchParams: { symbol, token: apiKey } })
+          .json()
+        const data = FinnhubESGSchema.parse(raw)
+        // Use top-level scores if available, otherwise fall back to the most recent entry in data[]
+        const recent = data.data?.[0]
+        return {
+          symbol,
+          totalScore: data.totalESGScore ?? recent?.totalESGScore ?? 0,
+          environmentScore: data.environmentScore ?? recent?.environmentScore,
+          socialScore: data.socialScore ?? recent?.socialScore,
+          governanceScore: data.governanceScore ?? recent?.governanceScore,
+          date: recent?.date,
+          source: 'finnhub',
+        }
       }),
   }
 }

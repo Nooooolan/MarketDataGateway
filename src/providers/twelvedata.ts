@@ -1,7 +1,7 @@
 import ky from 'ky'
 import Bottleneck from 'bottleneck'
 import { z } from 'zod'
-import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord } from './base.js'
+import type { Provider, QuoteResult, NewsItem, OHLCVBar, FundamentalsResult, FinancialStatement, InsiderTransaction, StatementFrequency, AnalystRating, PriceTarget, EpsEstimate, EarningsResult, EarningsEvent, DividendRecord, SplitRecord, ForexQuote, CryptoQuote, CommodityQuote, ETFProfile, ETFHolding, TechnicalIndicatorResult, InstitutionalHolder } from './base.js'
 
 const TwelveDataQuoteSchema = z.object({
   symbol: z.string(),
@@ -86,6 +86,33 @@ const TwelveDataSplitsSchema = z.object({
   })).default([]),
 })
 
+const TwelveDataExchangeRateSchema = z.object({
+  symbol: z.string(), rate: z.number(), timestamp: z.number(),
+})
+
+const TwelveDataETFAllDataSchema = z.record(z.string(), z.any())
+
+const TwelveDataETFCompositionSchema = z.object({
+  composition: z.array(z.object({
+    symbol: z.string(), name: z.string().default(''),
+    weight: z.number().default(0), shares: z.number().default(0),
+  })).default([]),
+})
+
+const TwelveDataTechnicalIndicatorSchema = z.object({
+  values: z.array(z.object({ datetime: z.string() }).passthrough()).default([]),
+})
+
+const TwelveDataInstitutionalHoldersSchema = z.object({
+  institutional_holders: z.array(z.object({
+    entity_name: z.string(),
+    shares: z.number().default(0),
+    date_reported: z.string(),
+    change: z.number().optional(),
+    value: z.number().optional(),
+  })).default([]),
+})
+
 export function createTwelveDataProvider(
   apiKey: string,
   baseUrl: string,
@@ -142,17 +169,17 @@ export function createTwelveDataProvider(
           .sort((a, b) => a.date.localeCompare(b.date))
       }),
 
-    fetchNews: (symbol: string, _startDate?: string, _endDate?: string, _limit?: number): Promise<NewsItem[]> =>
+    fetchNews: (symbol: string, _startDate?: string, _endDate?: string, limit?: number): Promise<NewsItem[]> =>
       limiter.schedule(async () => {
         const raw = await ky
           .get(`${baseUrl}/press_releases`, {
-            searchParams: { symbol, apikey: apiKey },
+            searchParams: { symbol, size: String(limit ?? 10), apikey: apiKey },
           })
           .json()
         // Response may be bare array or wrapped in { press_releases: [...] }
         const arrayRaw = Array.isArray(raw) ? raw : (raw as any).press_releases ?? raw
         const data = TwelveDataPressReleaseSchema.parse(arrayRaw)
-        return data.map(item => ({
+        return data.slice(0, limit ?? 10).map(item => ({
           title: item.title,
           url: '',
           publishedAt: item.date,
@@ -339,10 +366,13 @@ export function createTwelveDataProvider(
         })
       }),
 
-    fetchEarningsCalendar: (_from?: string, _to?: string, symbol?: string): Promise<EarningsEvent[]> =>
+    fetchEarningsCalendar: (from?: string, to?: string, symbol?: string): Promise<EarningsEvent[]> =>
       limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol: symbol ?? '', apikey: apiKey }
+        if (from) params.start_date = from
+        if (to) params.end_date = to
         const raw = await ky
-          .get(`${baseUrl}/earnings_calendar`, { searchParams: { symbol: symbol ?? '', apikey: apiKey } })
+          .get(`${baseUrl}/earnings_calendar`, { searchParams: params })
           .json()
         const data = TwelveDataEarningsCalendarSchema.parse(raw)
         return data.earnings.map(e => ({
@@ -354,10 +384,13 @@ export function createTwelveDataProvider(
         }))
       }),
 
-    fetchDividends: (symbol: string, _from?: string, _to?: string): Promise<DividendRecord[]> =>
+    fetchDividends: (symbol: string, from?: string, to?: string): Promise<DividendRecord[]> =>
       limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol, apikey: apiKey }
+        if (from) params.start_date = from
+        if (to) params.end_date = to
         const raw = await ky
-          .get(`${baseUrl}/dividends`, { searchParams: { symbol, apikey: apiKey } })
+          .get(`${baseUrl}/dividends`, { searchParams: params })
           .json()
         const data = TwelveDataDividendsSchema.parse(raw)
         return data.dividends.map(d => ({
@@ -367,10 +400,13 @@ export function createTwelveDataProvider(
         }))
       }),
 
-    fetchSplits: (symbol: string, _from?: string, _to?: string): Promise<SplitRecord[]> =>
+    fetchSplits: (symbol: string, from?: string, to?: string): Promise<SplitRecord[]> =>
       limiter.schedule(async () => {
+        const params: Record<string, string> = { symbol, apikey: apiKey }
+        if (from) params.start_date = from
+        if (to) params.end_date = to
         const raw = await ky
-          .get(`${baseUrl}/splits`, { searchParams: { symbol, apikey: apiKey } })
+          .get(`${baseUrl}/splits`, { searchParams: params })
           .json()
         const data = TwelveDataSplitsSchema.parse(raw)
         return data.splits.map(s => {
@@ -382,6 +418,202 @@ export function createTwelveDataProvider(
             source: 'twelvedata',
           }
         })
+      }),
+
+    fetchForexQuote: (pair: string): Promise<ForexQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/exchange_rate`, { searchParams: { symbol: pair, apikey: apiKey } })
+          .json()
+        const data = TwelveDataExchangeRateSchema.parse(raw)
+        return {
+          pair: data.symbol,
+          rate: data.rate,
+          timestamp: String(data.timestamp),
+          source: 'twelvedata',
+        }
+      }),
+
+    fetchForexOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/time_series`, {
+            searchParams: {
+              symbol: pair,
+              interval: '1day',
+              start_date: startDate,
+              end_date: endDate,
+              apikey: apiKey,
+            },
+          })
+          .json()
+        const data = TwelveDataTimeSeriesSchema.parse(raw)
+        return data.values
+          .map(bar => ({
+            date: bar.datetime,
+            open: parseFloat(bar.open),
+            high: parseFloat(bar.high),
+            low: parseFloat(bar.low),
+            close: parseFloat(bar.close),
+            volume: parseFloat(bar.volume),
+            source: 'twelvedata',
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchCryptoQuote: (pair: string): Promise<CryptoQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/exchange_rate`, { searchParams: { symbol: pair, apikey: apiKey } })
+          .json()
+        const data = TwelveDataExchangeRateSchema.parse(raw)
+        return {
+          pair: data.symbol,
+          price: data.rate,
+          timestamp: String(data.timestamp),
+          source: 'twelvedata',
+        }
+      }),
+
+    fetchCryptoOHLCV: (pair: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/time_series`, {
+            searchParams: {
+              symbol: pair,
+              interval: '1day',
+              start_date: startDate,
+              end_date: endDate,
+              apikey: apiKey,
+            },
+          })
+          .json()
+        const data = TwelveDataTimeSeriesSchema.parse(raw)
+        return data.values
+          .map(bar => ({
+            date: bar.datetime,
+            open: parseFloat(bar.open),
+            high: parseFloat(bar.high),
+            low: parseFloat(bar.low),
+            close: parseFloat(bar.close),
+            volume: parseFloat(bar.volume),
+            source: 'twelvedata',
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchCommodityQuote: (symbol: string): Promise<CommodityQuote> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/quote`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataQuoteSchema.parse(raw)
+        return {
+          symbol: data.symbol,
+          price: parseFloat(data.close),
+          change: parseFloat(data.change),
+          changePercent: parseFloat(data.percent_change),
+          timestamp: data.datetime,
+          source: 'twelvedata',
+        }
+      }),
+
+    fetchCommodityOHLCV: (symbol: string, startDate: string, endDate: string): Promise<OHLCVBar[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/time_series`, {
+            searchParams: {
+              symbol,
+              interval: '1day',
+              start_date: startDate,
+              end_date: endDate,
+              apikey: apiKey,
+            },
+          })
+          .json()
+        const data = TwelveDataTimeSeriesSchema.parse(raw)
+        return data.values
+          .map(bar => ({
+            date: bar.datetime,
+            open: parseFloat(bar.open),
+            high: parseFloat(bar.high),
+            low: parseFloat(bar.low),
+            close: parseFloat(bar.close),
+            volume: parseFloat(bar.volume),
+            source: 'twelvedata',
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchETFProfile: (symbol: string): Promise<ETFProfile> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf/all_data`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataETFAllDataSchema.parse(raw)
+        return {
+          symbol: data['symbol'] as string ?? symbol,
+          name: data['name'] as string ?? '',
+          expenseRatio: data['expense_ratio'] as number | undefined,
+          aum: data['total_assets'] as number | undefined,
+          holdingsCount: data['holdings_count'] as number | undefined,
+          source: 'twelvedata',
+        }
+      }),
+
+    fetchETFHoldings: (symbol: string): Promise<ETFHolding[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/etf/composition`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataETFCompositionSchema.parse(raw)
+        return data.composition.map(h => ({
+          symbol: h.symbol,
+          name: h.name,
+          weight: h.weight,
+          shares: h.shares,
+          source: 'twelvedata',
+        }))
+      }),
+
+    fetchTechnicalIndicator: (symbol: string, indicator: string, timePeriod?: number, startDate?: string, endDate?: string): Promise<TechnicalIndicatorResult[]> =>
+      limiter.schedule(async () => {
+        const params: Record<string, string> = {
+          symbol,
+          interval: '1day',
+          time_period: String(timePeriod ?? 20),
+          apikey: apiKey,
+        }
+        if (startDate) params.start_date = startDate
+        if (endDate) params.end_date = endDate
+        const raw = await ky
+          .get(`${baseUrl}/${indicator}`, { searchParams: params })
+          .json()
+        const data = TwelveDataTechnicalIndicatorSchema.parse(raw)
+        const key = indicator.toLowerCase()
+        return data.values
+          .map(entry => ({
+            date: entry.datetime,
+            value: parseFloat(String(entry[key] ?? '0')),
+            source: 'twelvedata',
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }),
+
+    fetchInstitutionalHolders: (symbol: string): Promise<InstitutionalHolder[]> =>
+      limiter.schedule(async () => {
+        const raw = await ky
+          .get(`${baseUrl}/institutional_holders`, { searchParams: { symbol, apikey: apiKey } })
+          .json()
+        const data = TwelveDataInstitutionalHoldersSchema.parse(raw)
+        return data.institutional_holders.map(h => ({
+          holder: h.entity_name,
+          shares: h.shares,
+          dateReported: h.date_reported,
+          change: h.change,
+          value: h.value,
+          source: 'twelvedata',
+        }))
       }),
   }
 }
